@@ -28,37 +28,40 @@
   .honest{max-width:760px;margin:14px auto 0;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 14px;color:var(--muted);font-size:14px}
   .honest b{color:var(--ink)}
   .grid{display:grid;grid-template-columns:1fr;gap:16px;margin-top:20px}
+  .grid>*{min-width:0}
   @media(min-width:900px){.grid{grid-template-columns:380px 1fr}}
   .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}
   .card h2{margin:0 0 10px;font-size:19px}
-  .btn{display:inline-block;background:var(--accent-deep);color:#fff;border:0;border-radius:10px;padding:11px 16px;font-size:15.5px;cursor:pointer;font-weight:600}
+  .btn{display:inline-block;background:var(--accent-deep);color:#fff;border:0;border-radius:10px;padding:11px 16px;min-height:44px;font-size:15.5px;cursor:pointer;font-weight:600}
   .btn:hover{background:var(--accent);color:#04222e}
   .btn.ghost{background:transparent;border:1px solid var(--line);color:var(--ink);font-weight:500}
   .btn.big{width:100%;padding:14px;font-size:17px;margin-top:12px}
   .btn:disabled{opacity:.45;cursor:not-allowed}
   .modes{display:flex;gap:8px;margin:4px 0 6px}
-  .modes button{flex:1;padding:11px 6px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);font-size:15px;cursor:pointer}
+  .modes button{flex:1;min-width:0;min-height:44px;padding:11px 6px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);font-size:15px;cursor:pointer}
   .modes button.on{background:var(--accent-deep);border-color:var(--accent-deep);color:#fff;font-weight:700}
   .mode-note{color:var(--muted);font-size:13.5px;margin:2px 0 8px;min-height:38px}
   label.ctl{display:block;margin:13px 0 2px;font-size:14.5px}
   label.ctl output{color:var(--accent);font-weight:700;float:right}
-  input[type=range]{width:100%;accent-color:var(--accent-deep);height:28px}
-  .check{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:14.5px}
+  input[type=range]{width:100%;accent-color:var(--accent-deep);height:36px}
+  .check{display:flex;gap:8px;align-items:center;margin-top:6px;font-size:14.5px;min-height:40px;cursor:pointer}
+  .check input{width:20px;height:20px;flex:none;accent-color:var(--accent-deep)}
   .stats{font-size:13.5px;color:var(--muted);margin-top:10px;line-height:1.7}
   .stats b{color:var(--ink)}
-  canvas.view{width:100%;border-radius:12px;background:#071a23;display:block}
+  canvas.view{width:100%;height:auto;border-radius:12px;background:#071a23;display:block}
   #preview3d{cursor:grab;touch-action:none}
   .cap{font-size:13px;color:var(--muted);margin:6px 2px 14px}
   .drop{border:1.5px dashed var(--line);border-radius:12px;padding:14px;text-align:center;color:var(--muted);font-size:14px;margin-top:12px}
   .drop.over{border-color:var(--accent);color:var(--ink)}
   .steps{display:grid;grid-template-columns:1fr;gap:12px;margin-top:16px}
+  .steps>*{min-width:0}
   @media(min-width:760px){.steps{grid-template-columns:repeat(3,1fr)}}
   .step{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
   .step h3{margin:0 0 6px;font-size:16px}
   .step p{margin:0;color:var(--muted);font-size:14px}
   footer.more{background:#081226;border-radius:16px;margin-top:26px;padding:18px;text-align:center}
   footer.more .t{color:#fff;font-weight:700;margin-bottom:6px}
-  footer.more a{color:#cfe0ff;text-decoration:none}
+  footer.more a{color:#cfe0ff;text-decoration:none;display:inline-block;padding:10px 6px}
   .fine{color:var(--muted);font-size:13px;text-align:center;margin-top:14px}
 </style>
 </head>
