@@ -32,6 +32,20 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok("honest note present", (await page.$eval(".honest", el => el.textContent)).includes("not"));
   ok("hub footer single link", await page.$$eval("footer.more a", a => a.length === 1 && a[0].href.includes("bangees-hub")));
 
+
+  /* icons: zero emoji UI (quality bar) */
+  const iconCheck = await page.evaluate(() => {
+    const re = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+    const ph = [...document.querySelectorAll("[placeholder]")].map(e => e.placeholder).join(" ");
+    return { svgs: document.querySelectorAll("svg.ic").length,
+             emoji: re.test(document.body.innerText) || re.test(ph),
+             brand: !!document.querySelector(".brandtile svg.ic"),
+             tabs: document.querySelectorAll(".tabs button svg.ic").length };
+  });
+  ok("custom SVG icons render (30+)", iconCheck.svgs >= 30);
+  ok("zero emoji in rendered UI", !iconCheck.emoji);
+  ok("brand tile + both tabs iconed", iconCheck.brand && iconCheck.tabs === 2);
+
   /* demo scan */
   await page.click("#demoBtn");
   await page.waitForFunction(() => window.__scan3d && __scan3d.scan.frames.length === 24, { timeout: 20000 });

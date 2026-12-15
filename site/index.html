@@ -134,27 +134,58 @@
   footer.more{background:#081226;border-radius:16px;margin-top:26px;padding:18px;text-align:center}
   footer.more a{color:#cfe0ff;text-decoration:none;display:inline-block;padding:10px 6px}
   .fine{color:var(--muted);font-size:13px;text-align:center;margin-top:14px}
-  @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+  /* ---- icon + polish pass (2026-12-15 quality bar) ---- */
+  .btn,.tabs button,.modes button,.scan .row button{display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:transform .15s,box-shadow .15s,background .15s}
+  .btn:hover:not(:disabled),.tabs button:hover,.modes button:hover{transform:translateY(-1px);box-shadow:0 8px 20px rgba(14,155,189,.35)}
+  .btn:active:not(:disabled){transform:scale(.98)}
+  button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .ic{flex:none;vertical-align:-4px}
+  [data-icon]{display:inline-flex}
+  h1{display:flex;align-items:center;justify-content:center;gap:14px}
+  .brandtile{width:58px;height:58px;flex:none;border-radius:16px;display:grid;place-items:center;color:#04222e;
+    background:linear-gradient(140deg,var(--accent),var(--good));box-shadow:0 10px 26px rgba(45,212,238,.4),inset 0 1px 0 rgba(255,255,255,.45)}
+  .card h2,.card h3{display:flex;align-items:center;gap:10px}
+  .hic{width:34px;height:34px;flex:none;border-radius:10px;display:grid;place-items:center;color:#04222e;
+    background:linear-gradient(140deg,var(--accent),var(--good));box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
+  .card{animation:rise .5s ease both}
+  @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  .honest{display:flex;gap:10px}
+  .honest .ic{color:var(--accent);margin-top:2px}
+  .quality{display:flex;gap:10px}
+  .quality .ic{color:var(--warn);margin-top:1px}
+  .empty .ic{color:var(--accent);display:block;margin:0 auto 8px}
+  .step h3{display:flex;align-items:center;gap:8px}
+  .step h3 .ic{color:var(--accent)}
+  .thumb button{display:grid;place-items:center}
+  footer.more a{display:inline-flex;align-items:center;gap:8px}
+  footer.more a .ic{transition:transform .15s}
+  footer.more a:hover .ic{transform:translateX(3px)}
+  .privpill{display:inline-flex;align-items:center;gap:7px;margin-top:12px;padding:7px 13px;border-radius:999px;
+    border:1px solid var(--line);background:rgba(10,34,48,.8);color:var(--muted);font-size:13.5px;font-weight:600}
+  .privpill .ic{color:var(--good)}
+  @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header class="top">
-    <h1><span class="cube">▦</span> Scan to 3D</h1>
+    <h1><span class="brandtile" data-icon="cubeScan" data-size="34"></span>Scan to <span class="cube">3D</span></h1>
     <p class="tag">Walk around it. Spin it. Print it.</p>
-    <div class="honest"><b>Honest note:</b> the 360 viewer spins your <b>real photos</b> — every side you captured, drag to look around. The printable STL is a <b>depth mesh from one frame</b>: good for chunky shapes (bottles, boxes, figurines), rough on fine detail — it is <b>not</b> Polycam-grade photogrammetry. For a true full mesh, export the frame pack and reconstruct free on a PC with Meshroom. Everything runs on your device; nothing is uploaded.</div>
+    <div class="honest"><span data-icon="info" data-size="20"></span><span><b>Honest note:</b> the 360 viewer spins your <b>real photos</b> — every side you captured, drag to look around. The printable STL is a <b>depth mesh from one frame</b>: good for chunky shapes (bottles, boxes, figurines), rough on fine detail — it is <b>not</b> Polycam-grade photogrammetry. For a true full mesh, export the frame pack and reconstruct free on a PC with Meshroom. Everything runs on your device; nothing is uploaded.</span></div>
+    <span class="privpill"><span data-icon="shield" data-size="16"></span>Private by design — scans never leave this device</span>
   </header>
 
   <div class="tabs" role="tablist">
-    <button id="tab360" class="on">🔄 360 Scan</button>
-    <button id="tabPlate">🖼 Photo plate</button>
+    <button id="tab360" class="on"><span data-icon="spin"></span>360 Scan</button>
+    <button id="tabPlate"><span data-icon="image"></span>Photo plate</button>
   </div>
 
   <!-- ============ 360 SCAN ============ -->
   <section id="pane360">
     <div class="grid">
       <div class="card">
-        <h2>1 · Capture the circle</h2>
+        <h2><span class="hic" data-icon="camera" data-size="19"></span>1 · Capture the circle</h2>
         <div class="stage" id="stage">
           <video id="cam" playsinline muted class="hidden"></video>
           <img class="frame hidden" id="stageImg" alt="">
@@ -184,24 +215,24 @@
         </div>
 
         <div class="btnrow">
-          <button class="btn" id="camBtn">📷 Start camera</button>
-          <button class="btn ghost" id="upPhotosBtn">Upload photos</button>
-          <button class="btn ghost" id="upVideoBtn">Upload video</button>
+          <button class="btn" id="camBtn"><span data-icon="camera"></span>Start camera</button>
+          <button class="btn ghost" id="upPhotosBtn"><span data-icon="upload"></span>Upload photos</button>
+          <button class="btn ghost" id="upVideoBtn"><span data-icon="film"></span>Upload video</button>
         </div>
         <input type="file" id="photoFiles" accept="image/*" multiple hidden>
         <input type="file" id="videoFile" accept="video/*" hidden>
-        <button class="btn ghost big" id="demoBtn">▶ Try the demo scan (no camera needed)</button>
+        <button class="btn ghost big" id="demoBtn"><span data-icon="play"></span>Try the demo scan (no camera needed)</button>
 
         <div class="thumbs" id="thumbs"></div>
         <div class="btnrow">
-          <button class="btn ghost" id="clearFramesBtn">Clear frames</button>
-          <button class="btn" id="finishBtn" disabled>Finish scan →</button>
+          <button class="btn ghost" id="clearFramesBtn"><span data-icon="trash"></span>Clear frames</button>
+          <button class="btn" id="finishBtn" disabled>Finish scan<span data-icon="arrowRight"></span></button>
         </div>
         <p class="mode-note">Tips: put the object on a table, plain background, good light. Walk slowly around it keeping it centred in the ring — one shot every ~15°. Matte objects scan best; shiny/transparent ones confuse depth.</p>
       </div>
 
       <div class="card" id="viewerCard">
-        <h2>2 · Your scan</h2>
+        <h2><span class="hic" data-icon="spin" data-size="19"></span>2 · Your scan</h2>
         <div class="viewer" id="viewer">
           <img id="viewA" alt="Scan frame">
           <img id="viewB" alt="" style="opacity:0">
@@ -209,22 +240,22 @@
           <div class="hint" id="viewHint">Capture or open a scan, then drag to spin</div>
         </div>
         <div class="vcontrols">
-          <button class="btn ghost" id="spinBtn">▶ Auto-spin</button>
+          <button class="btn ghost" id="spinBtn"><span data-icon="play"></span>Auto-spin</button>
           <input type="range" id="scrub" min="0" max="359" step="1" value="0" aria-label="Angle scrubber">
-          <button class="btn ghost" id="fullBtn">⛶ Full</button>
+          <button class="btn ghost" id="fullBtn"><span data-icon="expand"></span>Full</button>
         </div>
         <label class="ctl">Scan name</label>
         <input type="text" id="scanName" placeholder="e.g. My water bottle" maxlength="60">
         <div class="btnrow">
-          <button class="btn" id="saveScanBtn" disabled>💾 Save to library</button>
-          <button class="btn ghost" id="zipBtn" disabled>⬇ Frame pack ZIP</button>
+          <button class="btn" id="saveScanBtn" disabled><span data-icon="save"></span>Save to library</button>
+          <button class="btn ghost" id="zipBtn" disabled><span data-icon="archive"></span>Frame pack ZIP</button>
         </div>
         <p class="mode-note">Frame pack = all your photos + instructions, for free desktop reconstruction (Meshroom/COLMAP) into a true full 3D mesh.</p>
 
-        <h3>3 · Printable mesh (STL)</h3>
+        <h3><span class="hic" data-icon="printer" data-size="19"></span>3 · Printable mesh (STL)</h3>
         <div class="modes">
-          <button id="meshAI" class="on">🤖 AI depth</button>
-          <button id="meshSil">◐ Silhouette dome</button>
+          <button id="meshAI" class="on"><span data-icon="cpu"></span>AI depth</button>
+          <button id="meshSil"><span data-icon="dome"></span>Silhouette dome</button>
         </div>
         <p class="mode-note" id="meshNote"></p>
         <label class="ctl">Print width <output id="oMeshW"></output></label>
@@ -233,17 +264,17 @@
         <input type="range" id="rMeshD" min="5" max="80" step="1" value="30">
         <canvas class="view hidden" id="depthView" width="320" height="240"></canvas>
         <div class="progress hidden" id="dlProgress"><i></i></div>
-        <button class="btn big" id="stlBtn" disabled>⬇ Download STL mesh</button>
-        <div class="quality">⚠ Quality, honestly: this mesh is carved from <b>one frame's depth</b> on a flat base — like a 3D relief of the front. Chunky shapes print recognisably; thin/fine detail will be soft. The spin viewer above shows the real object from all sides.</div>
+        <button class="btn big" id="stlBtn" disabled><span data-icon="download"></span>Download STL mesh</button>
+        <div class="quality"><span data-icon="alert" data-size="20"></span><span><b>Quality, honestly:</b> this mesh is carved from <b>one frame's depth</b> on a flat base — like a 3D relief of the front. Chunky shapes print recognisably; thin/fine detail will be soft. The spin viewer above shows the real object from all sides.</span></div>
         <div class="stats" id="meshStats"></div>
       </div>
     </div>
 
     <div class="card" style="margin-top:16px">
-      <h2>📚 Saved scans</h2>
+      <h2><span class="hic" data-icon="library" data-size="19"></span>Saved scans</h2>
       <div class="stats" id="libStats">Stored only on this device (IndexedDB).</div>
       <div class="lib" id="lib"></div>
-      <div class="empty" id="libEmpty">No saved scans yet — capture one above and tap “Save to library”.</div>
+      <div class="empty" id="libEmpty"><span data-icon="cube" data-size="34"></span>No saved scans yet — capture one above and tap “Save to library”.</div>
     </div>
   </section>
 
@@ -251,18 +282,18 @@
   <section id="panePlate" class="hidden">
     <div class="grid">
       <div class="card">
-        <h2>1 · Your photo</h2>
+        <h2><span class="hic" data-icon="image" data-size="19"></span>1 · Your photo</h2>
         <input type="file" id="file" accept="image/*" hidden>
-        <button class="btn" id="uploadBtn">Upload a photo</button>
-        <button class="btn ghost" id="sampleBtn">Use the sample</button>
+        <button class="btn" id="uploadBtn"><span data-icon="upload"></span>Upload a photo</button>
+        <button class="btn ghost" id="sampleBtn"><span data-icon="sparkles"></span>Use the sample</button>
         <div class="drop" id="drop">…or drag &amp; drop a picture here</div>
-        <h2 style="margin-top:20px">2 · Model type</h2>
+        <h2 style="margin-top:20px"><span class="hic" data-icon="layers" data-size="19"></span>2 · Model type</h2>
         <div class="modes">
-          <button id="modeLitho" class="on">Lithophane</button>
-          <button id="modeRelief">Relief plate</button>
+          <button id="modeLitho" class="on"><span data-icon="eye"></span>Lithophane</button>
+          <button id="modeRelief"><span data-icon="dome"></span>Relief plate</button>
         </div>
         <p class="mode-note" id="modeNote"></p>
-        <h2 style="margin-top:14px">3 · Print settings</h2>
+        <h2 style="margin-top:14px"><span class="hic" data-icon="ruler" data-size="19"></span>3 · Print settings</h2>
         <label class="ctl">Print width <output id="oWidth"></output></label>
         <input type="range" id="rWidth" min="40" max="200" step="5" value="100">
         <label class="ctl">Max thickness <output id="oThick"></output></label>
@@ -272,11 +303,11 @@
         <label class="ctl">Contrast <output id="oContrast"></output></label>
         <input type="range" id="rContrast" min="50" max="180" step="5" value="100">
         <label class="check"><input type="checkbox" id="cInvert"> Invert (swap light &amp; dark)</label>
-        <button class="btn big" id="dlBtn">Download the STL file</button>
+        <button class="btn big" id="dlBtn"><span data-icon="download"></span>Download the STL file</button>
         <div class="stats" id="stats"></div>
       </div>
       <div class="card">
-        <h2>Preview</h2>
+        <h2><span class="hic" data-icon="eye" data-size="19"></span>Preview</h2>
         <canvas class="view" id="preview3d" width="640" height="430"></canvas>
         <p class="cap">Drag to tilt the model. Low-detail preview — the STL uses your full Detail setting.</p>
         <canvas class="view" id="preview2d" width="640" height="400"></canvas>
@@ -286,18 +317,19 @@
   </section>
 
   <div class="steps">
-    <div class="step"><h3>How the 360 scan works</h3><p>You capture 24–36 photos walking around the object. The viewer blends between neighbouring frames as you drag, so it spins smoothly and you can zoom into any side you photographed.</p></div>
-    <div class="step"><h3>Printing the mesh</h3><p>The STL sits on a flat base — print it face-up, 0.2&nbsp;mm layers, any infill. For a true all-sides mesh, run the frame pack through free Meshroom on a PC.</p></div>
-    <div class="step"><h3>Best objects</h3><p>Matte, textured, chunky: bottles, shoes, figurines, tools. Avoid glass, mirrors, plain white-on-white, and moving subjects. Even light beats harsh shadows.</p></div>
+    <div class="step"><h3><span data-icon="spin" data-size="19"></span>How the 360 scan works</h3><p>You capture 24–36 photos walking around the object. The viewer blends between neighbouring frames as you drag, so it spins smoothly and you can zoom into any side you photographed.</p></div>
+    <div class="step"><h3><span data-icon="printer" data-size="19"></span>Printing the mesh</h3><p>The STL sits on a flat base — print it face-up, 0.2&nbsp;mm layers, any infill. For a true all-sides mesh, run the frame pack through free Meshroom on a PC.</p></div>
+    <div class="step"><h3><span data-icon="cube" data-size="19"></span>Best objects</h3><p>Matte, textured, chunky: bottles, shoes, figurines, tools. Avoid glass, mirrors, plain white-on-white, and moving subjects. Even light beats harsh shadows.</p></div>
   </div>
 
   <p class="fine">Scan to 3D is free and private: scans live on your device, the STL builds in this page, nothing is uploaded.</p>
 
   <footer class="more">
-    <nav style="font-size:15px;line-height:2;"><a href="https://iambangees.github.io/bangees-hub/" style="color:#cfe0ff;text-decoration:none;font-weight:600;">More projects by Bangees →</a></nav>
+    <nav style="font-size:15px;line-height:2;"><a href="https://iambangees.github.io/bangees-hub/" style="color:#cfe0ff;text-decoration:none;font-weight:600;"><span data-icon="sparkles" data-size="18"></span>More projects by Bangees<span data-icon="arrowRight" data-size="18"></span></a></nav>
   </footer>
 </div>
 
+<script src="icons.js"></script>
 <script src="helpers.js"></script>
 <script src="app.js"></script>
 </body>

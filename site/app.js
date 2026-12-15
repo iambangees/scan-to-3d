@@ -1,5 +1,7 @@
 "use strict";
 const H = window.ScanHelpers;
+const IC = window.ScanIcons;
+if (IC) IC.hydrate(document);
 const $ = id => document.getElementById(id);
 
 /* ================= tabs ================= */
@@ -64,13 +66,13 @@ function refreshCaptureUI() {
   const C = 578;
   $("ring").style.strokeDashoffset = String(C * (1 - Math.min(1, n / cap.target)));
   $("finishBtn").disabled = n < 8;
-  $("finishBtn").textContent = n >= 8 ? "Finish scan (" + n + " frames) →" : "Finish scan (need 8+)";
+  $("finishBtn").innerHTML = (n >= 8 ? "Finish scan (" + n + " frames)" : "Finish scan (need 8+)") + IC.icon("arrowRight");
   const t = $("thumbs");
   t.innerHTML = "";
   cap.frames.forEach((f, i) => {
     const d = document.createElement("div");
     d.className = "thumb";
-    d.innerHTML = '<img alt=""><span class="n">' + (i + 1) + '</span><button aria-label="Delete frame">×</button>';
+    d.innerHTML = '<img alt=""><span class="n">' + (i + 1) + '</span><button aria-label="Delete frame">' + IC.icon("x", 15) + '</button>';
     d.querySelector("img").src = f.url;
     d.querySelector("button").onclick = () => {
       URL.revokeObjectURL(cap.frames[i].url);
@@ -105,7 +107,7 @@ async function startCamera() {
     $("stageImg").classList.add("hidden");
     await v.play();
     $("shootBtn").disabled = false;
-    $("camBtn").textContent = "⏹ Stop camera";
+    $("camBtn").innerHTML = IC.icon("stop") + "Stop camera";
     refreshCaptureUI();
   } catch (e) {
     $("capPrompt").textContent = "Camera blocked or unavailable — upload photos or a video instead. (" + e.name + ")";
@@ -116,7 +118,7 @@ function stopCamera() {
   cap.stream = null;
   $("cam").classList.add("hidden");
   $("shootBtn").disabled = true;
-  $("camBtn").textContent = "📷 Start camera";
+  $("camBtn").innerHTML = IC.icon("camera") + "Start camera";
   setAuto(false);
   refreshCaptureUI();
 }
@@ -343,7 +345,7 @@ $("finishBtn").onclick = finishScan;
 $("scrub").addEventListener("input", e => { scan.angle = +e.target.value; scan.vel = 0; renderViewer(); });
 $("spinBtn").onclick = () => {
   scan.spinning = !scan.spinning;
-  $("spinBtn").textContent = scan.spinning ? "⏸ Auto-spin" : "▶ Auto-spin";
+  $("spinBtn").innerHTML = IC.icon(scan.spinning ? "pause" : "play") + "Auto-spin";
 };
 $("fullBtn").onclick = () => {
   const el = $("viewer");
@@ -390,7 +392,7 @@ async function refreshLibrary() {
     const d = document.createElement("div");
     d.className = "scan";
     d.innerHTML = '<img alt=""><div class="meta"><b></b><span></span></div>' +
-      '<div class="row"><button class="open">Open</button><button class="ren">Rename</button><button class="del">Delete</button></div>';
+      '<div class="row"><button class="open">' + IC.icon("eye", 16) + 'Open</button><button class="ren">' + IC.icon("pencil", 16) + 'Rename</button><button class="del">' + IC.icon("trash", 16) + 'Delete</button></div>';
     d.querySelector("img").src = URL.createObjectURL(s.frames[0]);
     d.querySelector("b").textContent = s.name || "Untitled scan";
     d.querySelector("span").textContent = s.frames.length + " frames · " + H.formatBytes(bytes) +
@@ -431,8 +433,8 @@ $("saveScanBtn").onclick = async () => {
   try {
     await DB.put(rec);
     scan.id = rec.id; scan.name = name;
-    $("saveScanBtn").textContent = "✓ Saved";
-    setTimeout(() => $("saveScanBtn").textContent = "💾 Save to library", 1600);
+    $("saveScanBtn").innerHTML = IC.icon("checkCircle") + "Saved";
+    setTimeout(() => $("saveScanBtn").innerHTML = IC.icon("save") + "Save to library", 1600);
     refreshLibrary();
   } catch (e) {
     alert("Couldn't save — device storage may be full. (" + e.name + ")");
@@ -588,7 +590,7 @@ async function generateMeshSTL() {
     drawDepthPreview(vis, gw, gh);
     heights = r.heights;
     note = "silhouette dome (object covers " + Math.round(r.maskRatio * 100) + "% of frame" +
-      (r.maskRatio < 0.05 || r.maskRatio > 0.9 ? " — ⚠ outline detection looks off; try a plainer background or AI depth" : "") + ")";
+      (r.maskRatio < 0.05 || r.maskRatio > 0.9 ? " — outline detection looks off; try a plainer background or AI depth" : "") + ")";
   }
   const tris = H.buildTriangles(heights, gw, gh, widthMM, heightMM);
   const buf = H.trianglesToSTLBuffer(tris);
@@ -597,8 +599,8 @@ async function generateMeshSTL() {
 $("stlBtn").onclick = async () => {
   const btn = $("stlBtn");
   btn.disabled = true;
-  const old = btn.textContent;
-  btn.textContent = scan.meshMethod === "ai" && !depthPipe
+  const old = btn.innerHTML;
+  btn.innerHTML = scan.meshMethod === "ai" && !depthPipe
     ? "Downloading depth model (~27 MB)…" : "Building mesh…";
   try {
     const r = await generateMeshSTL();
@@ -608,10 +610,10 @@ $("stlBtn").onclick = async () => {
       r.depthMM + " mm deep on a 2 mm base · <b>" + r.triangles.toLocaleString() +
       "</b> triangles · STL <b>" + H.formatBytes(r.buf.byteLength) + "</b><br>Method: " + r.note;
   } catch (e) {
-    $("meshStats").innerHTML = "⚠ Mesh failed (" + (e.message || e.name) + "). " +
+    $("meshStats").innerHTML = "Mesh failed (" + (e.message || e.name) + "). " +
       (scan.meshMethod === "ai" ? "Check your connection for the first model download, or switch to Silhouette dome." : "Try AI depth instead.");
   } finally {
-    btn.disabled = false; btn.textContent = old;
+    btn.disabled = false; btn.innerHTML = old;
   }
 };
 

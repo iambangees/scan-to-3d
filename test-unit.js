@@ -80,5 +80,20 @@ ok("slugify empty", H.slugify("") === "scan");
 ok("formatBytes MB", H.formatBytes(27258801) === "26.0 MB");
 ok("formatBytes KB", H.formatBytes(2048) === "2 KB");
 
+
+/* --- icon registry (quality bar: zero emoji UI) --- */
+const IC = require("./site/icons.js");
+const fsx = require("fs");
+ok("icon registry 30+", Object.keys(IC.ICONS).length >= 30);
+ok("icon() renders svg", IC.icon("cubeScan").indexOf("<svg") === 0);
+ok("icon() fallback", IC.icon("nope").indexOf("<svg") === 0);
+const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+["site/index.html", "site/app.js", "site/icons.js"].forEach(f =>
+  ok("no emoji in " + f, !emojiRe.test(fsx.readFileSync(__dirname + "/" + f, "utf8"))));
+const htmlx = fsx.readFileSync(__dirname + "/site/index.html", "utf8");
+const usedx = [...htmlx.matchAll(/data-icon="([a-zA-Z]+)"/g)].map(m => m[1]);
+ok("every data-icon registered (" + usedx.length + " slots)", usedx.length >= 30 && usedx.every(n => !!IC.ICONS[n]));
+ok("sw caches icons.js", fsx.readFileSync(__dirname + "/site/sw.js", "utf8").indexOf("icons.js") >= 0);
+
 console.log(pass + "/" + (pass + fail) + " unit tests passed");
 process.exit(fail ? 1 : 0);
