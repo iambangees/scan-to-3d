@@ -1,0 +1,243 @@
+/* Scan to 3D — pure helpers (UMD: browser global ScanHelpers + Node require) */
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else root.ScanHelpers = factory();
+})(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
+
+  /* ---------- angles / frames ---------- */
+  function normalizeAngle(deg) {
+    let a = deg % 360;
+    if (a < 0) a += 360;
+    return a;
+  }
+  /* angle (deg, any range) -> nearest frame index for n evenly spaced frames */
+  function angleToFrame(deg, n) {
+    if (!n || n < 1) return 0;
+    const step = 360 / n;
+    return ((Math.round(normalizeAngle(deg) / step) % n) + n) % n;
+  }
+  function frameAngle(i, n) { return n > 0 ? (i * 360 / n) : 0; }
+  /* fractional frame position for crossfade interpolation */
+  function angleToFrameFloat(deg, n) {
+    if (!n || n < 1) return 0;
+    return normalizeAngle(deg) / (360 / n);
+  }
+  /* pick `target` evenly spaced indices out of `count` (all if count<=target) */
+  function selectEvenFrames(count, target) {
+    if (count <= 0) return [];
+    if (target >= count) return Array.from({ length: count }, (_, i) => i);
+    const out = [];
+    for (let k = 0; k < target; k++) out.push(Math.floor(k * count / target));
+    return out;
+  }
+  function capturePrompt(captured, target) {
+    if (captured >= target) return "Full circle done — tap Finish scan";
+    if (captured === 0) return "Frame the object in the ring, then capture";
+    const pct = captured / target;
+    if (pct < 0.25) return "Move slowly to your right, keep the object centred…";
+    if (pct < 0.5) return "Keep going right — you're a quarter round";
+    if (pct < 0.75) return "Halfway — now showing the back, keep moving right";
+    return "Almost full circle — a few more steps right";
+  }
+
+  /* ---------- mesh / STL ---------- */
+  /* heights: Float32Array gw*gh top Z (mm), back at z=0. Returns flat vertex list. */
+  function buildTriangles(h, gw, gh, widthMM, heightMM) {
+    const dx = widthMM / (gw - 1), dy = heightMM / (gh - 1);
+    const tris = [];
+    const P = (i, j) => [i * dx, j * dy, h[j * gw + i]];
+    const B = (i, j) => [i * dx, j * dy, 0];
+    const quad = (a, b, c, d) => { tris.push(a, b, c, a, c, d); };
+    for (let j = 0; j < gh - 1; j++) for (let i = 0; i < gw - 1; i++)
+      quad(P(i, j), P(i, j + 1), P(i + 1, j + 1), P(i + 1, j));
+    for (let i = 0; i < gw - 1; i++) {
+      quad(B(i, 0), B(i + 1, 0), P(i + 1, 0), P(i, 0));
+      quad(B(i, gh - 1), P(i, gh - 1), P(i + 1, gh - 1), B(i + 1, gh - 1));
+    }
+    for (let j = 0; j < gh - 1; j++) {
+      quad(B(0, j), P(0, j), P(0, j + 1), B(0, j + 1));
+      quad(B(gw - 1, j), B(gw - 1, j + 1), P(gw - 1, j + 1), P(gw - 1, j));
+    }
+    for (let j = 0; j < gh - 1; j++) for (let i = 0; i < gw - 1; i++)
+      quad(B(i, j), B(i + 1, j), B(i + 1, j + 1), B(i, j + 1));
+    return tris;
+  }
+  function trianglesToSTLBuffer(tris) {
+    const n = tris.length / 3;
+    const buf = new ArrayBuffer(84 + n * 50);
+    const dv = new DataView(buf);
+    const header = "Scan to 3D - binary STL";
+    for (let i = 0; i < header.length && i < 80; i++) dv.setUint8(i, header.charCodeAt(i));
+    dv.setUint32(80, n, true);
+    let o = 84;
+    for (let t = 0; t < tris.length; t += 3) {
+      const a = tris[t], b = tris[t + 1], c = tris[t + 2];
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const len = Math.hypot(nx, ny, nz) || 1; nx /= len; ny /= len; nz /= len;
+      dv.setFloat32(o, nx, true); dv.setFloat32(o + 4, ny, true); dv.setFloat32(o + 8, nz, true);
+      const vs = [a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]];
+      for (let k = 0; k < 9; k++) dv.setFloat32(o + 12 + k * 4, vs[k], true);
+      dv.setUint16(o + 48, 0, true);
+      o += 50;
+    }
+    return buf;
+  }
+  function heightsFromBrightness(b, gw, gh, mode, maxThick) {
+    const out = new Float32Array(gw * gh);
+    for (let k = 0; k < b.length; k++) {
+      out[k] = mode === "litho"
+        ? 0.8 + (1 - b[k]) * (maxThick - 0.8)
+        : 1.2 + b[k] * maxThick;
+    }
+    return out;
+  }
+  /* depth values in [0,1] (1 = nearest) -> heights on a base plate.
+     Background (depth < bgCut) is flattened to the base so the object stands out. */
+  function depthToHeights(depth, gw, gh, depthMM, baseMM, bgCut) {
+    const out = new Float32Array(gw * gh);
+    const cut = bgCut == null ? 0.08 : bgCut;
+    let lo = 1, hi = 0;
+    for (let k = 0; k < depth.length; k++) { if (depth[k] > cut) { lo = Math.min(lo, depth[k]); hi = Math.max(hi, depth[k]); } }
+    if (hi <= lo) { lo = 0; hi = 1; }
+    for (let k = 0; k < depth.length; k++) {
+      const t = depth[k] <= cut ? 0 : Math.min(1, Math.max(0, (depth[k] - lo) / (hi - lo)));
+      out[k] = baseMM + t * depthMM;
+    }
+    return out;
+  }
+  /* Silhouette dome: guess background from image corners, mask the object,
+     height = chamfer distance inside the mask (a smooth dome). Rough but
+     printable — an honest fallback when no depth model is available.
+     gray: Float32Array [0,1]. Returns {heights, maskRatio}. */
+  function silhouetteHeights(gray, gw, gh, depthMM, baseMM, threshold) {
+    const corner = [];
+    const cs = Math.max(1, Math.floor(Math.min(gw, gh) * 0.08));
+    for (let j = 0; j < cs; j++) for (let i = 0; i < cs; i++) {
+      corner.push(gray[j * gw + i], gray[j * gw + (gw - 1 - i)],
+                  gray[(gh - 1 - j) * gw + i], gray[(gh - 1 - j) * gw + (gw - 1 - i)]);
+    }
+    corner.sort((a, b) => a - b);
+    const bg = corner[Math.floor(corner.length / 2)];
+    const thr = threshold == null ? 0.12 : threshold;
+    const mask = new Uint8Array(gw * gh);
+    let inside = 0;
+    for (let k = 0; k < gray.length; k++) {
+      mask[k] = Math.abs(gray[k] - bg) > thr ? 1 : 0;
+      inside += mask[k];
+    }
+    /* chamfer distance transform (two passes) */
+    const INF = 1e6, dist = new Float32Array(gw * gh);
+    for (let k = 0; k < dist.length; k++) dist[k] = mask[k] ? INF : 0;
+    for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) {
+      const k = j * gw + i; if (!mask[k]) continue;
+      let m = dist[k];
+      if (i > 0) m = Math.min(m, dist[k - 1] + 1);
+      if (j > 0) m = Math.min(m, dist[k - gw] + 1);
+      if (i > 0 && j > 0) m = Math.min(m, dist[k - gw - 1] + 1.414);
+      if (i < gw - 1 && j > 0) m = Math.min(m, dist[k - gw + 1] + 1.414);
+      dist[k] = m;
+    }
+    let maxD = 0;
+    for (let j = gh - 1; j >= 0; j--) for (let i = gw - 1; i >= 0; i--) {
+      const k = j * gw + i; if (!mask[k]) continue;
+      let m = dist[k];
+      if (i < gw - 1) m = Math.min(m, dist[k + 1] + 1);
+      if (j < gh - 1) m = Math.min(m, dist[k + gw] + 1);
+      if (i < gw - 1 && j < gh - 1) m = Math.min(m, dist[k + gw + 1] + 1.414);
+      if (i > 0 && j < gh - 1) m = Math.min(m, dist[k + gw - 1] + 1.414);
+      dist[k] = m; if (m > maxD) maxD = m;
+    }
+    const heights = new Float32Array(gw * gh);
+    for (let k = 0; k < heights.length; k++) {
+      const t = maxD > 0 ? Math.sqrt(Math.min(1, dist[k] / maxD)) : 0;
+      heights[k] = baseMM + t * depthMM;
+    }
+    return { heights, maskRatio: inside / (gw * gh), bg };
+  }
+  function meshTriangleCount(gw, gh) {
+    return 4 * (gw - 1) * (gh - 1) + 4 * (gw - 1) + 4 * (gh - 1);
+  }
+
+  /* ---------- ZIP (store-only, no compression) ---------- */
+  const CRC_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+  function crc32(bytes) {
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+  /* files: [{name, data:Uint8Array}] -> Uint8Array zip */
+  function zipStore(files) {
+    const enc = new TextEncoder();
+    const chunks = [], central = [];
+    let offset = 0;
+    for (const f of files) {
+      const name = enc.encode(f.name);
+      const crc = crc32(f.data);
+      const local = new DataView(new ArrayBuffer(30));
+      local.setUint32(0, 0x04034b50, true);
+      local.setUint16(4, 20, true);
+      local.setUint16(6, 0x0800, true);           // UTF-8 names
+      local.setUint16(8, 0, true);                // store
+      local.setUint32(14, crc, true);
+      local.setUint32(18, f.data.length, true);
+      local.setUint32(22, f.data.length, true);
+      local.setUint16(26, name.length, true);
+      chunks.push(new Uint8Array(local.buffer), name, f.data);
+
+      const cen = new DataView(new ArrayBuffer(46));
+      cen.setUint32(0, 0x02014b50, true);
+      cen.setUint16(4, 20, true); cen.setUint16(6, 20, true);
+      cen.setUint16(8, 0x0800, true);
+      cen.setUint16(10, 0, true);
+      cen.setUint32(16, crc, true);
+      cen.setUint32(20, f.data.length, true);
+      cen.setUint32(24, f.data.length, true);
+      cen.setUint16(28, name.length, true);
+      cen.setUint32(42, offset, true);
+      central.push(new Uint8Array(cen.buffer), name);
+      offset += 30 + name.length + f.data.length;
+    }
+    const centralSize = central.reduce((s, c) => s + c.length, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, files.length, true);
+    end.setUint16(10, files.length, true);
+    end.setUint32(12, centralSize, true);
+    end.setUint32(16, offset, true);
+    const all = [...chunks, ...central, new Uint8Array(end.buffer)];
+    const total = all.reduce((s, c) => s + c.length, 0);
+    const out = new Uint8Array(total);
+    let o = 0;
+    for (const c of all) { out.set(c, o); o += c.length; }
+    return out;
+  }
+
+  /* ---------- misc ---------- */
+  function slugify(s) {
+    return String(s || "scan").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "scan";
+  }
+  function formatBytes(n) {
+    if (n < 1024) return n + " B";
+    if (n < 1048576) return (n / 1024).toFixed(0) + " KB";
+    return (n / 1048576).toFixed(1) + " MB";
+  }
+
+  return {
+    normalizeAngle, angleToFrame, frameAngle, angleToFrameFloat,
+    selectEvenFrames, capturePrompt,
+    buildTriangles, trianglesToSTLBuffer, heightsFromBrightness,
+    depthToHeights, silhouetteHeights, meshTriangleCount,
+    crc32, zipStore, slugify, formatBytes
+  };
+});
