@@ -1,0 +1,807 @@
+"use strict";
+const H = window.ScanHelpers;
+const $ = id => document.getElementById(id);
+
+/* ================= tabs ================= */
+function setTab(which) {
+  $("tab360").classList.toggle("on", which === "360");
+  $("tabPlate").classList.toggle("on", which === "plate");
+  $("pane360").classList.toggle("hidden", which !== "360");
+  $("panePlate").classList.toggle("hidden", which !== "plate");
+}
+$("tab360").onclick = () => setTab("360");
+$("tabPlate").onclick = () => setTab("plate");
+
+/* ================= capture state ================= */
+const cap = {
+  frames: [],          // [{blob, url}]
+  target: 24,
+  stream: null,
+  autoTimer: null,
+};
+const scan = {
+  frames: [],          // [{blob, url}] currently in viewer
+  name: "",
+  id: null,
+  angle: 0,
+  zoom: 1,
+  vel: 0,
+  spinning: false,
+  meshMethod: "ai",
+};
+
+function blobToImage(blob) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => res({ img, url });
+    img.onerror = rej;
+    img.src = url;
+  });
+}
+function canvasToBlob(c, type, q) {
+  return new Promise(res => c.toBlob(res, type || "image/jpeg", q == null ? 0.85 : q));
+}
+/* draw source (video/img/canvas) centre-cropped 4:3, max 1024 wide -> jpeg blob */
+async function grabFrame(source, sw, sh) {
+  const targetRatio = 4 / 3;
+  let cw = sw, ch = sh;
+  if (sw / sh > targetRatio) cw = Math.round(sh * targetRatio); else ch = Math.round(sw / targetRatio);
+  const scale = Math.min(1, 1024 / cw);
+  const c = document.createElement("canvas");
+  c.width = Math.round(cw * scale); c.height = Math.round(ch * scale);
+  const x = c.getContext("2d");
+  x.drawImage(source, (sw - cw) / 2, (sh - ch) / 2, cw, ch, 0, 0, c.width, c.height);
+  return canvasToBlob(c);
+}
+
+function refreshCaptureUI() {
+  const n = cap.frames.length;
+  $("capCount").textContent = n + " / " + cap.target;
+  $("capPrompt").textContent = cap.stream || n
+    ? H.capturePrompt(n, cap.target)
+    : "Start the camera, or upload photos / a video of you circling the object.";
+  const C = 578;
+  $("ring").style.strokeDashoffset = String(C * (1 - Math.min(1, n / cap.target)));
+  $("finishBtn").disabled = n < 8;
+  $("finishBtn").textContent = n >= 8 ? "Finish scan (" + n + " frames) →" : "Finish scan (need 8+)";
+  const t = $("thumbs");
+  t.innerHTML = "";
+  cap.frames.forEach((f, i) => {
+    const d = document.createElement("div");
+    d.className = "thumb";
+    d.innerHTML = '<img alt=""><span class="n">' + (i + 1) + '</span><button aria-label="Delete frame">×</button>';
+    d.querySelector("img").src = f.url;
+    d.querySelector("button").onclick = () => {
+      URL.revokeObjectURL(cap.frames[i].url);
+      cap.frames.splice(i, 1);
+      refreshCaptureUI();
+    };
+    t.appendChild(d);
+  });
+  t.scrollLeft = t.scrollWidth;
+}
+
+async function addCaptureFrame(blob) {
+  if (!blob || cap.frames.length >= 60) return;
+  cap.frames.push({ blob, url: URL.createObjectURL(blob) });
+  const fl = $("flash");
+  fl.style.opacity = "0.85";
+  setTimeout(() => fl.style.opacity = "0", 60);
+  if (navigator.vibrate) navigator.vibrate(15);
+  refreshCaptureUI();
+  if (cap.frames.length >= cap.target && cap.autoTimer) setAuto(false);
+}
+
+async function startCamera() {
+  try {
+    cap.stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 960 } },
+      audio: false
+    });
+    const v = $("cam");
+    v.srcObject = cap.stream;
+    v.classList.remove("hidden");
+    $("stageImg").classList.add("hidden");
+    await v.play();
+    $("shootBtn").disabled = false;
+    $("camBtn").textContent = "⏹ Stop camera";
+    refreshCaptureUI();
+  } catch (e) {
+    $("capPrompt").textContent = "Camera blocked or unavailable — upload photos or a video instead. (" + e.name + ")";
+  }
+}
+function stopCamera() {
+  if (cap.stream) cap.stream.getTracks().forEach(t => t.stop());
+  cap.stream = null;
+  $("cam").classList.add("hidden");
+  $("shootBtn").disabled = true;
+  $("camBtn").textContent = "📷 Start camera";
+  setAuto(false);
+  refreshCaptureUI();
+}
+$("camBtn").onclick = () => cap.stream ? stopCamera() : startCamera();
+$("shootBtn").onclick = async () => {
+  const v = $("cam");
+  if (!cap.stream || !v.videoWidth) return;
+  await addCaptureFrame(await grabFrame(v, v.videoWidth, v.videoHeight));
+};
+function setAuto(on) {
+  $("autoCap").checked = on;
+  clearInterval(cap.autoTimer); cap.autoTimer = null;
+  if (on) {
+    if (!cap.stream) { $("capPrompt").textContent = "Start the camera first, then auto-capture."; $("autoCap").checked = false; return; }
+    cap.autoTimer = setInterval(() => $("shootBtn").click(), 1400);
+  }
+}
+$("autoCap").onchange = e => setAuto(e.target.checked);
+function setTarget(n) {
+  cap.target = n;
+  $("target24").classList.toggle("on", n === 24);
+  $("target36").classList.toggle("on", n === 36);
+  refreshCaptureUI();
+}
+$("target24").onclick = () => setTarget(24);
+$("target36").onclick = () => setTarget(36);
+$("clearFramesBtn").onclick = () => {
+  cap.frames.forEach(f => URL.revokeObjectURL(f.url));
+  cap.frames = [];
+  refreshCaptureUI();
+};
+
+/* upload photos */
+$("upPhotosBtn").onclick = () => $("photoFiles").click();
+$("photoFiles").onchange = async e => {
+  const files = [...e.target.files].filter(f => /^image\//.test(f.type));
+  for (const f of files.slice(0, 60)) {
+    const { img, url } = await blobToImage(f);
+    await addCaptureFrame(await grabFrame(img, img.naturalWidth, img.naturalHeight));
+    URL.revokeObjectURL(url);
+  }
+  e.target.value = "";
+};
+/* upload video -> extract evenly spaced frames */
+$("upVideoBtn").onclick = () => $("videoFile").click();
+$("videoFile").onchange = async e => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  const v = document.createElement("video");
+  v.muted = true; v.playsInline = true; v.src = url;
+  await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = rej; });
+  const dur = v.duration;
+  if (!isFinite(dur) || dur <= 0) { $("capPrompt").textContent = "Couldn't read that video's length."; return; }
+  $("capPrompt").textContent = "Extracting " + cap.target + " frames from your video…";
+  for (let k = 0; k < cap.target; k++) {
+    const t = dur * (k + 0.5) / cap.target;
+    await new Promise(res => { v.onseeked = res; v.currentTime = t; });
+    await addCaptureFrame(await grabFrame(v, v.videoWidth, v.videoHeight));
+  }
+  URL.revokeObjectURL(url);
+  refreshCaptureUI();
+};
+
+/* demo scan: synthetic rotating cube, 24 frames */
+async function makeDemoScan() {
+  cap.frames.forEach(f => URL.revokeObjectURL(f.url));
+  cap.frames = [];
+  const N = 24;
+  for (let k = 0; k < N; k++) {
+    const a = k / N * Math.PI * 2;
+    const c = document.createElement("canvas"); c.width = 800; c.height = 600;
+    const x = c.getContext("2d");
+    const bg = x.createLinearGradient(0, 0, 0, 600);
+    bg.addColorStop(0, "#20303c"); bg.addColorStop(1, "#101c24");
+    x.fillStyle = bg; x.fillRect(0, 0, 800, 600);
+    x.fillStyle = "#0a141b"; x.beginPath(); x.ellipse(400, 500, 230, 42, 0, 0, 7); x.fill();
+    // cube: 4 side faces with distinct colours/labels, rotate around Y
+    const faces = [
+      { col: "#3e7de2", label: "BACK" }, { col: "#e2b53e", label: "LEFT" },
+      { col: "#e2543e", label: "FRONT" }, { col: "#2e9e6b", label: "RIGHT" }
+    ];
+    const S = 150, cy = 310, hh = 170;
+    const proj = (px, pz) => {
+      const rx = px * Math.cos(a) - pz * Math.sin(a);
+      const rz = px * Math.sin(a) + pz * Math.cos(a);
+      const s = 1 + rz / 900;
+      return [400 + rx * s, rz, s];
+    };
+    const corners = [[-S, -S], [S, -S], [S, S], [-S, S]]; // x,z
+    const drawn = [];
+    for (let f = 0; f < 4; f++) {
+      const c1 = corners[f], c2 = corners[(f + 1) % 4];
+      const p1 = proj(c1[0], c1[1]), p2 = proj(c2[0], c2[1]);
+      drawn.push({ f, p1, p2, depth: (p1[1] + p2[1]) / 2 });
+    }
+    drawn.sort((p, q) => p.depth - q.depth);
+    for (const d of drawn) {
+      if (d.depth < -S * 0.98) continue;
+      const top1 = cy - hh * d.p1[2], bot1 = cy + hh * d.p1[2];
+      const top2 = cy - hh * d.p2[2], bot2 = cy + hh * d.p2[2];
+      x.beginPath();
+      x.moveTo(d.p1[0], top1); x.lineTo(d.p2[0], top2); x.lineTo(d.p2[0], bot2); x.lineTo(d.p1[0], bot1);
+      x.closePath();
+      const shade = 0.65 + 0.35 * Math.max(0, Math.min(1, (d.depth + S) / (2 * S)));
+      x.globalAlpha = shade; x.fillStyle = faces[d.f].col; x.fill(); x.globalAlpha = 1;
+      x.strokeStyle = "rgba(0,0,0,.35)"; x.lineWidth = 3; x.stroke();
+      const mx = (d.p1[0] + d.p2[0]) / 2;
+      if (Math.abs(d.p2[0] - d.p1[0]) > 70) {
+        x.fillStyle = "#fff"; x.font = "800 34px system-ui"; x.textAlign = "center";
+        x.fillText(faces[d.f].label, mx, cy + 12);
+        x.beginPath(); x.arc(mx, cy - 70, 26, 0, 7); x.fillStyle = "rgba(255,255,255,.85)"; x.fill();
+      }
+    }
+    // top face
+    const tc = corners.map(([px, pz]) => proj(px, pz));
+    x.beginPath();
+    tc.forEach((p, i) => i ? x.lineTo(p[0], cy - hh * p[2]) : x.moveTo(p[0], cy - hh * p[2]));
+    x.closePath(); x.fillStyle = "#dfe9ee"; x.fill(); x.strokeStyle = "rgba(0,0,0,.3)"; x.stroke();
+    x.fillStyle = "#9fc3d1"; x.font = "600 22px system-ui"; x.textAlign = "center";
+    x.fillText("DEMO CUBE · " + Math.round(k / N * 360) + "°", 400, 565);
+    await addCaptureFrame(await canvasToBlob(c));
+  }
+  $("scanName").value = "Demo cube";
+  finishScan();
+}
+$("demoBtn").onclick = makeDemoScan;
+
+/* ================= viewer ================= */
+function loadIntoViewer(frames, name, id) {
+  scan.frames = frames;
+  scan.name = name || "";
+  scan.id = id || null;
+  scan.angle = 0; scan.zoom = 1; scan.vel = 0;
+  $("scanName").value = scan.name;
+  $("saveScanBtn").disabled = !frames.length;
+  $("zipBtn").disabled = !frames.length;
+  $("stlBtn").disabled = !frames.length;
+  $("viewHint").textContent = frames.length
+    ? "Drag to spin · pinch or scroll to zoom · " + frames.length + " frames"
+    : "Capture or open a scan, then drag to spin";
+  renderViewer();
+}
+function renderViewer() {
+  const n = scan.frames.length;
+  const A = $("viewA"), B = $("viewB");
+  if (!n) { A.removeAttribute("src"); B.removeAttribute("src"); $("viewHud").textContent = "No scan yet"; return; }
+  const f = H.angleToFrameFloat(scan.angle, n);
+  const i0 = Math.floor(f) % n, i1 = (i0 + 1) % n, frac = f - Math.floor(f);
+  if (A.dataset.i != i0) { A.src = scan.frames[i0].url; A.dataset.i = i0; }
+  if (B.dataset.i != i1) { B.src = scan.frames[i1].url; B.dataset.i = i1; }
+  B.style.opacity = frac.toFixed(3);
+  const tr = "scale(" + scan.zoom.toFixed(3) + ")";
+  A.style.transform = tr; B.style.transform = tr;
+  $("viewHud").innerHTML = "<b>" + Math.round(H.normalizeAngle(scan.angle)) + "°</b> · frame " +
+    (H.angleToFrame(scan.angle, n) + 1) + "/" + n + " · " + scan.zoom.toFixed(1) + "×";
+  $("scrub").value = Math.round(H.normalizeAngle(scan.angle));
+}
+function finishScan() {
+  if (cap.frames.length < 8) return;
+  stopCamera();
+  loadIntoViewer(cap.frames.map(f => ({ blob: f.blob, url: f.url })), $("scanName").value.trim(), null);
+  $("viewerCard").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+$("finishBtn").onclick = finishScan;
+
+/* drag spin + pinch zoom + inertia */
+(function () {
+  const el = $("viewer");
+  const pointers = new Map();
+  let lastX = 0, lastT = 0, pinchD = 0;
+  el.addEventListener("pointerdown", e => {
+    el.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, [e.clientX, e.clientY]);
+    lastX = e.clientX; lastT = performance.now(); scan.vel = 0;
+    if (pointers.size === 2) {
+      const p = [...pointers.values()];
+      pinchD = Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]);
+    }
+  });
+  el.addEventListener("pointermove", e => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pointers.size === 2) {
+      const p = [...pointers.values()];
+      const d = Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]);
+      if (pinchD > 0) scan.zoom = Math.min(4, Math.max(1, scan.zoom * d / pinchD));
+      pinchD = d;
+      renderViewer();
+      return;
+    }
+    const dx = e.clientX - lastX;
+    const now = performance.now();
+    const degPerPx = 180 / Math.max(200, el.clientWidth);
+    scan.angle -= dx * degPerPx * 2;
+    if (now > lastT) scan.vel = -dx * degPerPx * 2 / ((now - lastT) / 1000);
+    lastX = e.clientX; lastT = now;
+    renderViewer();
+  });
+  const up = e => { pointers.delete(e.pointerId); pinchD = 0; };
+  el.addEventListener("pointerup", up);
+  el.addEventListener("pointercancel", up);
+  el.addEventListener("wheel", e => {
+    e.preventDefault();
+    scan.zoom = Math.min(4, Math.max(1, scan.zoom * (e.deltaY < 0 ? 1.1 : 0.9)));
+    renderViewer();
+  }, { passive: false });
+  /* inertia + auto-spin loop */
+  let prev = performance.now();
+  (function loop(now) {
+    const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+    if (scan.frames.length && pointers.size === 0) {
+      if (scan.spinning) { scan.angle += 36 * dt; renderViewer(); }
+      else if (Math.abs(scan.vel) > 2) {
+        scan.angle += scan.vel * dt;
+        scan.vel *= Math.pow(0.12, dt); // friction
+        renderViewer();
+      }
+    }
+    requestAnimationFrame(loop);
+  })(prev);
+})();
+$("scrub").addEventListener("input", e => { scan.angle = +e.target.value; scan.vel = 0; renderViewer(); });
+$("spinBtn").onclick = () => {
+  scan.spinning = !scan.spinning;
+  $("spinBtn").textContent = scan.spinning ? "⏸ Auto-spin" : "▶ Auto-spin";
+};
+$("fullBtn").onclick = () => {
+  const el = $("viewer");
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (el.requestFullscreen) el.requestFullscreen();
+};
+
+/* ================= IndexedDB library ================= */
+const DB = {
+  db: null,
+  open() {
+    return new Promise((res, rej) => {
+      if (DB.db) return res(DB.db);
+      const r = indexedDB.open("scan-to-3d", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("scans", { keyPath: "id" });
+      r.onsuccess = () => { DB.db = r.result; res(DB.db); };
+      r.onerror = () => rej(r.error);
+    });
+  },
+  async tx(mode, fn) {
+    const db = await DB.open();
+    return new Promise((res, rej) => {
+      const t = db.transaction("scans", mode);
+      const req = fn(t.objectStore("scans"));
+      t.oncomplete = () => res(req && req.result);
+      t.onerror = () => rej(t.error);
+    });
+  },
+  put: rec => DB.tx("readwrite", s => s.put(rec)),
+  del: id => DB.tx("readwrite", s => s.delete(id)),
+  all: () => DB.tx("readonly", s => s.getAll()),
+};
+async function refreshLibrary() {
+  let scans = [];
+  try { scans = (await DB.all()) || []; } catch (e) { /* IDB unavailable */ }
+  scans.sort((a, b) => b.created - a.created);
+  const lib = $("lib");
+  lib.innerHTML = "";
+  $("libEmpty").classList.toggle("hidden", scans.length > 0);
+  let total = 0;
+  for (const s of scans) {
+    const bytes = s.frames.reduce((sum, b) => sum + (b.size || 0), 0);
+    total += bytes;
+    const d = document.createElement("div");
+    d.className = "scan";
+    d.innerHTML = '<img alt=""><div class="meta"><b></b><span></span></div>' +
+      '<div class="row"><button class="open">Open</button><button class="ren">Rename</button><button class="del">Delete</button></div>';
+    d.querySelector("img").src = URL.createObjectURL(s.frames[0]);
+    d.querySelector("b").textContent = s.name || "Untitled scan";
+    d.querySelector("span").textContent = s.frames.length + " frames · " + H.formatBytes(bytes) +
+      " · " + new Date(s.created).toLocaleDateString();
+    d.querySelector(".open").onclick = () =>
+      loadIntoViewer(s.frames.map(b => ({ blob: b, url: URL.createObjectURL(b) })), s.name, s.id);
+    d.querySelector(".ren").onclick = async () => {
+      const name = prompt("Rename scan", s.name || "");
+      if (name == null) return;
+      s.name = name.trim() || s.name;
+      await DB.put(s); refreshLibrary();
+    };
+    d.querySelector(".del").onclick = async () => {
+      if (!confirm("Delete “" + (s.name || "Untitled scan") + "”?")) return;
+      await DB.del(s.id); refreshLibrary();
+    };
+    lib.appendChild(d);
+  }
+  let quota = "";
+  if (navigator.storage && navigator.storage.estimate) {
+    try {
+      const est = await navigator.storage.estimate();
+      if (est.quota) quota = " · device storage " + H.formatBytes(est.usage || 0) + " of " + H.formatBytes(est.quota) + " used";
+    } catch (e) {}
+  }
+  $("libStats").textContent = scans.length
+    ? scans.length + " scan(s) · " + H.formatBytes(total) + " on this device" + quota
+    : "Stored only on this device (IndexedDB)." + quota;
+}
+$("saveScanBtn").onclick = async () => {
+  if (!scan.frames.length) return;
+  const name = $("scanName").value.trim() || "Scan " + new Date().toLocaleDateString();
+  const rec = {
+    id: scan.id || ("s" + Date.now().toString(36)),
+    name, created: Date.now(),
+    frames: scan.frames.map(f => f.blob),
+  };
+  try {
+    await DB.put(rec);
+    scan.id = rec.id; scan.name = name;
+    $("saveScanBtn").textContent = "✓ Saved";
+    setTimeout(() => $("saveScanBtn").textContent = "💾 Save to library", 1600);
+    refreshLibrary();
+  } catch (e) {
+    alert("Couldn't save — device storage may be full. (" + e.name + ")");
+  }
+};
+
+/* ================= frame pack ZIP ================= */
+$("zipBtn").onclick = async () => {
+  if (!scan.frames.length) return;
+  const name = H.slugify($("scanName").value.trim() || scan.name || "scan");
+  const files = [];
+  for (let i = 0; i < scan.frames.length; i++) {
+    const buf = new Uint8Array(await scan.frames[i].blob.arrayBuffer());
+    files.push({ name: name + "/frame-" + String(i + 1).padStart(3, "0") + ".jpg", data: buf });
+  }
+  const readme =
+    "Scan to 3D — frame pack\n" +
+    "========================\n\n" +
+    scan.frames.length + " photos taken walking around the object (roughly " +
+    Math.round(360 / scan.frames.length) + " degrees apart).\n\n" +
+    "Make a true full 3D mesh free on a PC:\n" +
+    "1. Install Meshroom (free, alicevision.org) — or COLMAP (colmap.github.io).\n" +
+    "2. Drag these frame-*.jpg photos into Meshroom and press Start.\n" +
+    "3. It reconstructs a textured mesh you can clean up in Blender and 3D-print.\n\n" +
+    "Tips: if reconstruction fails, the photos may need more overlap/texture —\n" +
+    "rescan slower with 36 frames, matte object, plain background, even light.\n";
+  files.push({ name: name + "/README.txt", data: new TextEncoder().encode(readme) });
+  const zip = H.zipStore(files);
+  download(new Blob([zip], { type: "application/zip" }), name + "-frames.zip");
+};
+function download(blob, filename) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+/* ================= depth mesh STL ================= */
+const DEPTH_MODEL = "onnx-community/depth-anything-v2-small"; // verified on HF 2026-12-15, q8 ≈ 27 MB
+let depthPipe = null, depthLoading = null;
+
+function setMeshMethod(m) {
+  scan.meshMethod = m;
+  $("meshAI").classList.toggle("on", m === "ai");
+  $("meshSil").classList.toggle("on", m === "sil");
+  $("meshNote").textContent = m === "ai"
+    ? "Depth Anything V2 (small) runs on your device. First use downloads the model (~27 MB, then cached). Best quality of the two."
+    : "Instant, no download: finds the object's outline against the background and domes it. Works best on a plain background that contrasts with the object.";
+}
+$("meshAI").onclick = () => setMeshMethod("ai");
+$("meshSil").onclick = () => setMeshMethod("sil");
+function meshOutputs() {
+  $("oMeshW").textContent = $("rMeshW").value + " mm";
+  $("oMeshD").textContent = $("rMeshD").value + " mm";
+}
+$("rMeshW").addEventListener("input", meshOutputs);
+$("rMeshD").addEventListener("input", meshOutputs);
+
+/* current viewer frame as an Image */
+async function currentFrameImage() {
+  const n = scan.frames.length;
+  const i = H.angleToFrame(scan.angle, n);
+  const { img } = await blobToImage(scan.frames[i].blob);
+  return img;
+}
+/* sample image to gw x gh grayscale [0,1] */
+function grayGrid(img, gw, gh) {
+  const c = document.createElement("canvas"); c.width = gw; c.height = gh;
+  const x = c.getContext("2d", { willReadFrequently: true });
+  x.drawImage(img, 0, 0, gw, gh);
+  const px = x.getImageData(0, 0, gw, gh).data;
+  const g = new Float32Array(gw * gh);
+  for (let k = 0; k < gw * gh; k++)
+    g[k] = (0.2126 * px[k * 4] + 0.7152 * px[k * 4 + 1] + 0.0722 * px[k * 4 + 2]) / 255;
+  return g;
+}
+async function loadDepthPipe() {
+  if (depthPipe) return depthPipe;
+  if (depthLoading) return depthLoading;
+  depthLoading = (async () => {
+    const bar = $("dlProgress");
+    bar.classList.remove("hidden");
+    const fill = bar.querySelector("i");
+    try {
+      const tf = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2");
+      tf.env.allowLocalModels = false;
+      depthPipe = await tf.pipeline("depth-estimation", DEPTH_MODEL, {
+        dtype: "q8", device: "wasm",
+        progress_callback: p => {
+          if (p.status === "progress" && p.total)
+            fill.style.width = Math.round(p.loaded / p.total * 100) + "%";
+        }
+      });
+      fill.style.width = "100%";
+      return depthPipe;
+    } finally {
+      setTimeout(() => bar.classList.add("hidden"), 600);
+      depthLoading = null;
+    }
+  })();
+  return depthLoading;
+}
+/* AI depth for an image -> Float32Array [0,1], 1 = nearest, at gw x gh */
+async function aiDepth(img, gw, gh) {
+  const pipe = await loadDepthPipe();
+  const c = document.createElement("canvas");
+  const scale = Math.min(1, 640 / img.naturalWidth);
+  c.width = Math.round(img.naturalWidth * scale); c.height = Math.round(img.naturalHeight * scale);
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  const out = await pipe(c.toDataURL("image/jpeg", 0.9));
+  const d = out.depth; // RawImage, 1 channel
+  const dw = d.width, dh = d.height, data = d.data;
+  let lo = 255, hi = 0;
+  for (let k = 0; k < data.length; k++) { if (data[k] < lo) lo = data[k]; if (data[k] > hi) hi = data[k]; }
+  const res = new Float32Array(gw * gh);
+  for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) {
+    const sx = Math.floor(i * dw / gw), sy = Math.floor(j * dh / gh);
+    res[j * gw + i] = hi > lo ? (data[sy * dw + sx] - lo) / (hi - lo) : 0;
+  }
+  return res;
+}
+function drawDepthPreview(depth, gw, gh) {
+  const cv = $("depthView");
+  cv.classList.remove("hidden");
+  cv.width = gw; cv.height = gh;
+  const x = cv.getContext("2d");
+  const im = x.createImageData(gw, gh);
+  for (let k = 0; k < gw * gh; k++) {
+    const v = Math.round(depth[k] * 255);
+    im.data[k * 4] = Math.round(v * 0.45); im.data[k * 4 + 1] = v;
+    im.data[k * 4 + 2] = Math.min(255, Math.round(v * 1.05)); im.data[k * 4 + 3] = 255;
+  }
+  x.putImageData(im, 0, 0);
+}
+async function generateMeshSTL() {
+  if (!scan.frames.length) throw new Error("no scan");
+  const img = await currentFrameImage();
+  const widthMM = +$("rMeshW").value, depthMM = +$("rMeshD").value, baseMM = 2;
+  const gw = 160, gh = Math.max(2, Math.round(gw * img.naturalHeight / img.naturalWidth));
+  const heightMM = widthMM * gh / gw;
+  let heights, note;
+  if (scan.meshMethod === "ai") {
+    const depth = await aiDepth(img, gw, gh);
+    drawDepthPreview(depth, gw, gh);
+    heights = H.depthToHeights(depth, gw, gh, depthMM, baseMM);
+    note = "AI depth (Depth Anything V2 small, on-device)";
+  } else {
+    const gray = grayGrid(img, gw, gh);
+    const r = H.silhouetteHeights(gray, gw, gh, depthMM, baseMM);
+    const vis = new Float32Array(gw * gh);
+    for (let k = 0; k < vis.length; k++) vis[k] = (r.heights[k] - baseMM) / depthMM;
+    drawDepthPreview(vis, gw, gh);
+    heights = r.heights;
+    note = "silhouette dome (object covers " + Math.round(r.maskRatio * 100) + "% of frame" +
+      (r.maskRatio < 0.05 || r.maskRatio > 0.9 ? " — ⚠ outline detection looks off; try a plainer background or AI depth" : "") + ")";
+  }
+  const tris = H.buildTriangles(heights, gw, gh, widthMM, heightMM);
+  const buf = H.trianglesToSTLBuffer(tris);
+  return { buf, triangles: tris.length / 3, widthMM, heightMM, depthMM, note };
+}
+$("stlBtn").onclick = async () => {
+  const btn = $("stlBtn");
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = scan.meshMethod === "ai" && !depthPipe
+    ? "Downloading depth model (~27 MB)…" : "Building mesh…";
+  try {
+    const r = await generateMeshSTL();
+    const name = H.slugify($("scanName").value.trim() || scan.name || "scan");
+    download(new Blob([r.buf], { type: "model/stl" }), name + "-mesh.stl");
+    $("meshStats").innerHTML = "Mesh: <b>" + r.widthMM + " × " + r.heightMM.toFixed(0) + " mm</b>, " +
+      r.depthMM + " mm deep on a 2 mm base · <b>" + r.triangles.toLocaleString() +
+      "</b> triangles · STL <b>" + H.formatBytes(r.buf.byteLength) + "</b><br>Method: " + r.note;
+  } catch (e) {
+    $("meshStats").innerHTML = "⚠ Mesh failed (" + (e.message || e.name) + "). " +
+      (scan.meshMethod === "ai" ? "Check your connection for the first model download, or switch to Silhouette dome." : "Try AI depth instead.");
+  } finally {
+    btn.disabled = false; btn.textContent = old;
+  }
+};
+
+/* ================= photo plate (v1, preserved) ================= */
+const plate = { img: null, mode: "litho", brightness: null, gw: 0, gh: 0, yaw: -0.6, pitch: 0.9 };
+function makeSample() {
+  const c = document.createElement("canvas"); c.width = 640; c.height = 480;
+  const x = c.getContext("2d");
+  const sky = x.createLinearGradient(0, 0, 0, 480);
+  sky.addColorStop(0, "#dfeef5"); sky.addColorStop(0.55, "#9db8c4"); sky.addColorStop(1, "#5d7683");
+  x.fillStyle = sky; x.fillRect(0, 0, 640, 480);
+  x.fillStyle = "#ffffff"; x.beginPath(); x.arc(490, 105, 52, 0, 7); x.fill();
+  x.fillStyle = "#7d97a5"; x.beginPath();
+  x.moveTo(0, 300); x.lineTo(150, 205); x.lineTo(300, 290); x.lineTo(450, 200); x.lineTo(640, 285); x.lineTo(640, 480); x.lineTo(0, 480); x.fill();
+  x.fillStyle = "#42565f"; x.beginPath();
+  x.moveTo(0, 360); x.lineTo(180, 285); x.lineTo(360, 355); x.lineTo(520, 295); x.lineTo(640, 350); x.lineTo(640, 480); x.lineTo(0, 480); x.fill();
+  x.fillStyle = "#1d2c33"; x.fillRect(0, 415, 640, 65);
+  x.strokeStyle = "#101c21"; x.lineWidth = 13; x.beginPath();
+  x.moveTo(110, 420); x.lineTo(110, 320); x.stroke();
+  x.fillStyle = "#22333b"; x.beginPath(); x.arc(110, 285, 62, 0, 7); x.fill();
+  x.fillStyle = "#2c414b"; x.beginPath(); x.arc(150, 305, 42, 0, 7); x.fill();
+  const img = new Image();
+  img.onload = () => { plate.img = img; rebuildPlate(); };
+  img.src = c.toDataURL("image/png");
+}
+function loadPlateFile(file) {
+  if (!file || !/^image\//.test(file.type)) return;
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => { plate.img = img; URL.revokeObjectURL(url); rebuildPlate(); };
+  img.src = url;
+}
+function computeBrightness(detail) {
+  const img = plate.img; if (!img) return;
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const gw = detail, gh = Math.max(2, Math.round(detail * ih / iw));
+  const gray = grayGrid(img, gw, gh);
+  const contrast = +$("rContrast").value / 100, invert = $("cInvert").checked;
+  const b = new Float32Array(gw * gh);
+  for (let k = 0; k < gw * gh; k++) {
+    let v = Math.min(1, Math.max(0, (gray[k] - 0.5) * contrast + 0.5));
+    b[k] = invert ? 1 - v : v;
+  }
+  plate.brightness = b; plate.gw = gw; plate.gh = gh;
+}
+function plateHeights(gw, gh) {
+  const b = plate.brightness, W = plate.gw, Hh = plate.gh;
+  const small = new Float32Array(gw * gh);
+  for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++)
+    small[j * gw + i] = b[Math.floor(j * Hh / gh) * W + Math.floor(i * W / gw)];
+  return H.heightsFromBrightness(small, gw, gh, plate.mode, +$("rThick").value);
+}
+function plateDims() {
+  const w = +$("rWidth").value;
+  return { w, h: w * plate.gh / plate.gw };
+}
+function drawPlate2D() {
+  const cv = $("preview2d"), x = cv.getContext("2d");
+  const { gw, gh } = plate; if (!gw) return;
+  const cell = Math.max(1, Math.floor(Math.min(cv.width / gw, cv.height / gh)));
+  const ox = (cv.width - cell * gw) / 2, oy = (cv.height - cell * gh) / 2;
+  x.fillStyle = "#071a23"; x.fillRect(0, 0, cv.width, cv.height);
+  const hs = plateHeights(gw, gh);
+  let mx = 0; for (const v of hs) mx = Math.max(mx, v);
+  for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) {
+    const t = hs[j * gw + i] / mx;
+    const g = Math.round(30 + t * 225);
+    x.fillStyle = "rgb(" + Math.round(g * 0.45) + "," + g + "," + Math.round(g * 1.05) + ")";
+    x.fillRect(ox + i * cell, oy + j * cell, cell, cell);
+  }
+}
+function drawPlate3D() {
+  const cv = $("preview3d"), x = cv.getContext("2d");
+  x.fillStyle = "#071a23"; x.fillRect(0, 0, cv.width, cv.height);
+  if (!plate.gw) return;
+  const pw = Math.min(120, plate.gw), ph = Math.max(2, Math.round(pw * plate.gh / plate.gw));
+  const hs = plateHeights(pw, ph);
+  const { w, h } = plateDims();
+  const dx = w / (pw - 1), dy = h / (ph - 1);
+  const cy = Math.cos(plate.yaw), sy = Math.sin(plate.yaw), cp = Math.cos(plate.pitch), sp = Math.sin(plate.pitch);
+  const pts = new Float32Array(pw * ph * 3);
+  const scale = Math.min(cv.width, cv.height) * 0.92 / Math.max(w, h);
+  for (let j = 0; j < ph; j++) for (let i = 0; i < pw; i++) {
+    const X = (i * dx - w / 2) * scale, Y = (j * dy - h / 2) * scale, Z = hs[j * pw + i] * scale;
+    const x1 = X * cy - Y * sy, y1 = X * sy + Y * cy;
+    const z2 = Z * cp - y1 * sp, y2 = Z * sp + y1 * cp;
+    pts[(j * pw + i) * 3] = cv.width / 2 + x1;
+    pts[(j * pw + i) * 3 + 1] = cv.height / 2 - z2;
+    pts[(j * pw + i) * 3 + 2] = y2;
+  }
+  const faces = [];
+  for (let j = 0; j < ph - 1; j++) for (let i = 0; i < pw - 1; i++) {
+    const a = j * pw + i, b2 = a + 1, c = a + pw, d = c + 1;
+    faces.push([(pts[a * 3 + 2] + pts[b2 * 3 + 2] + pts[c * 3 + 2] + pts[d * 3 + 2]) / 4,
+      a, b2, d, c, (hs[a] + hs[b2] + hs[c] + hs[d]) / 4]);
+  }
+  faces.sort((p, q) => p[0] - q[0]);
+  let mx = 0; for (const v of hs) mx = Math.max(mx, v);
+  for (const [, a, b2, d, c, shade] of faces) {
+    const t = shade / mx;
+    x.beginPath();
+    [a, b2, d, c].forEach((idx, k) => k ? x.lineTo(pts[idx * 3], pts[idx * 3 + 1]) : x.moveTo(pts[idx * 3], pts[idx * 3 + 1]));
+    x.closePath();
+    x.fillStyle = "rgb(" + Math.round(20 + t * 60) + "," + Math.round(90 + t * 130) + "," + Math.round(110 + t * 140) + ")";
+    x.fill();
+  }
+}
+function plateStats() {
+  if (!plate.gw) return;
+  const { w, h } = plateDims();
+  const tris = H.meshTriangleCount(plate.gw, plate.gh);
+  $("stats").innerHTML =
+    "Model size: <b>" + w.toFixed(0) + " × " + h.toFixed(0) + " mm</b>, up to <b>" +
+    (+$("rThick").value).toFixed(1) + " mm</b> thick<br>Mesh: <b>" + plate.gw + " × " + plate.gh +
+    "</b> grid · <b>" + tris.toLocaleString() + "</b> triangles · STL ≈ <b>" +
+    H.formatBytes(84 + tris * 50) + "</b>";
+}
+function plateOutputs() {
+  $("oWidth").textContent = $("rWidth").value + " mm";
+  $("oThick").textContent = (+$("rThick").value).toFixed(1) + " mm";
+  $("oDetail").textContent = $("rDetail").value + " across";
+  $("oContrast").textContent = $("rContrast").value + "%";
+}
+function rebuildPlate() {
+  if (!plate.img) return;
+  computeBrightness(+$("rDetail").value);
+  plateOutputs(); drawPlate2D(); drawPlate3D(); plateStats();
+}
+function setPlateMode(m) {
+  plate.mode = m;
+  $("modeLitho").classList.toggle("on", m === "litho");
+  $("modeRelief").classList.toggle("on", m === "relief");
+  $("modeNote").textContent = m === "litho"
+    ? "A backlit photo panel. Bright parts print thin so light shines through; dark parts print thick. Best with light-coloured filament."
+    : "The picture as a raised surface on a solid base plate — print it, paint it, or use it as a stamp or texture mould.";
+  $("mapWord").textContent = m === "litho" ? "thinner (more light through)" : "higher (more raised)";
+  if (plate.img) { drawPlate2D(); drawPlate3D(); plateStats(); }
+}
+$("uploadBtn").onclick = () => $("file").click();
+$("file").onchange = e => loadPlateFile(e.target.files[0]);
+$("sampleBtn").onclick = makeSample;
+$("modeLitho").onclick = () => setPlateMode("litho");
+$("modeRelief").onclick = () => setPlateMode("relief");
+for (const id of ["rWidth", "rThick", "rContrast", "cInvert"])
+  $(id).addEventListener("input", () => {
+    plateOutputs();
+    if (plate.img) {
+      if (id === "rContrast" || id === "cInvert") computeBrightness(+$("rDetail").value);
+      drawPlate2D(); drawPlate3D(); plateStats();
+    }
+  });
+$("rDetail").addEventListener("input", rebuildPlate);
+$("dlBtn").onclick = () => {
+  if (!plate.gw) return;
+  const { w, h } = plateDims();
+  const buf = H.trianglesToSTLBuffer(H.buildTriangles(plateHeights(plate.gw, plate.gh), plate.gw, plate.gh, w, h));
+  download(new Blob([buf], { type: "model/stl" }), plate.mode === "litho" ? "lithophane.stl" : "relief.stl");
+};
+const drop = $("drop");
+for (const ev of ["dragover", "dragenter"]) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); });
+for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); });
+drop.addEventListener("drop", e => loadPlateFile(e.dataTransfer.files[0]));
+const p3 = $("preview3d"); let pdrag = null;
+p3.addEventListener("pointerdown", e => { pdrag = [e.clientX, e.clientY]; p3.setPointerCapture(e.pointerId); });
+p3.addEventListener("pointermove", e => {
+  if (!pdrag) return;
+  plate.yaw += (e.clientX - pdrag[0]) * 0.008;
+  plate.pitch = Math.min(1.45, Math.max(0.05, plate.pitch + (e.clientY - pdrag[1]) * 0.008));
+  pdrag = [e.clientX, e.clientY]; drawPlate3D();
+});
+p3.addEventListener("pointerup", () => pdrag = null);
+
+/* ================= init ================= */
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+setMeshMethod("ai");
+meshOutputs();
+refreshCaptureUI();
+refreshLibrary();
+setPlateMode("litho");
+makeSample();
+
+/* test hooks */
+window.__scan3d = {
+  cap, scan, makeDemoScan, generateMeshSTL, setMeshMethod,
+  setAngle: a => { scan.angle = a; renderViewer(); },
+  zipBytes: async () => {
+    const files = [];
+    for (let i = 0; i < scan.frames.length; i++)
+      files.push({ name: "frame-" + (i + 1) + ".jpg", data: new Uint8Array(await scan.frames[i].blob.arrayBuffer()) });
+    return H.zipStore(files).length;
+  },
+  save: () => $("saveScanBtn").click(),
+};

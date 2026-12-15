@@ -1,18 +1,30 @@
 # Scan to 3D
 
-Turn any photo into a 3D-printable model, entirely in your browser — no uploads, no server.
+Walk around an object with your phone camera, spin the scan in your browser, export a printable STL — entirely on-device, no uploads, no server.
 
 **Live:** https://iambangees.github.io/scan-to-3d/
 
-## What it makes
+## 360 Scan (v2)
 
-- **Lithophane** — a plate whose thickness follows the photo's brightness (thin = bright). Backlight it and the picture appears. Print upright with a brim, 0.1–0.2 mm layers, 100% infill, light-coloured filament.
-- **Relief plate** — the photo as a raised surface on a 1.2 mm base. Print flat, face up.
+- **Guided capture** — rear camera with guide ring, angle prompts, progress ring, auto-capture, 24/36 frame targets, thumbnail strip with delete. Fallbacks: upload multiple photos, or upload a video and frames are extracted evenly. A synthetic demo cube scan is built in.
+- **Spin viewer** — drag to rotate (frames crossfade by angle), inertia, pinch/scroll zoom, angle scrubber, auto-spin, fullscreen.
+- **Saved scans library** — IndexedDB (frames as blobs), rename/delete, storage usage shown.
+- **Printable mesh (STL)** — carved from one frame's depth on a flat base, size/depth in mm:
+  - *AI depth*: Depth Anything V2 small (`onnx-community/depth-anything-v2-small`, q8 ≈ 27 MB) via Transformers.js, WASM, downloaded on first use then cached.
+  - *Silhouette dome*: instant fallback — background estimated from corners, object mask domed by chamfer distance transform.
+- **Frame pack ZIP** — store-only ZIP writer in `helpers.js`; exports all frames + Meshroom/COLMAP instructions for true desktop photogrammetry.
 
-A single photo cannot reconstruct the hidden back of an object; this tool is honest about that on the page itself. For true object scans you need multi-photo photogrammetry.
+**Honest limits:** the viewer spins your real photos (every side captured). The STL is a single-frame depth relief — chunky shapes print recognisably, fine detail is soft. It is not Polycam-grade photogrammetry; the frame pack + Meshroom route is.
 
-## How it works
+## Photo plate (v1, preserved)
 
-Photo → brightness grid (detail slider) → height map (lithophane: 0.8 mm at brightest up to the chosen max thickness; relief: brightness × height over the base) → watertight solid mesh (top surface + walls + flat back) → binary STL download. A drag-to-tilt canvas preview and a height-map view show the model before you download. The mesh generator is verified watertight (every edge shared by exactly two triangles).
+- **Lithophane** — plate thickness follows photo brightness; backlight it and the picture appears.
+- **Relief plate** — photo as a raised surface on a base plate.
 
-Everything runs client-side in one static page. Part of the [Bangees](https://github.com/iambangees) family of small tools.
+## Tests
+
+- `node test-unit.js` — 43 tests (angles, frame selection, STL structure, depth/silhouette heights, ZIP/CRC32).
+- `node test-browser.js` — 22 headless tests (demo scan, spin/scrub, silhouette STL, ZIP, IndexedDB save/reload/reopen, plate tab, 360px overflow, tap targets, console errors) + screenshots.
+- AI depth path: model id/size verified against the Hugging Face API; the sandbox browser cannot reach the CDN, so first real run is on-device (error path falls back to silhouette with a clear message).
+
+Part of the [Bangees](https://github.com/iambangees) family of small tools.
