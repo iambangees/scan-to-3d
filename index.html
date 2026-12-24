@@ -164,6 +164,45 @@
   .privpill{display:inline-flex;align-items:center;gap:7px;margin-top:12px;padding:7px 13px;border-radius:999px;
     border:1px solid var(--line);background:rgba(10,34,48,.8);color:var(--muted);font-size:13.5px;font-weight:600}
   .privpill .ic{color:var(--good)}
+
+  /* ---- capture guidance: guides, live focus, coverage, quality guard ---- */
+  .stage .guides{position:absolute;inset:0;pointer-events:none}
+  .stage .guides svg{width:100%;height:100%;display:block}
+  .stage .liveq{position:absolute;top:10px;left:10px;display:inline-flex;align-items:center;gap:7px;
+    background:rgba(4,18,26,.85);border:1px solid var(--line);border-radius:999px;
+    padding:5px 12px 5px 9px;font-size:13px;font-weight:700;color:var(--muted)}
+  .stage .liveq .dot{width:9px;height:9px;border-radius:50%;background:var(--muted);flex:none}
+  .stage .liveq.q-sharp{color:#b9f4d8;border-color:var(--good)} .stage .liveq.q-sharp .dot{background:var(--good)}
+  .stage .liveq.q-soft{color:#ffe9b0;border-color:var(--warn)} .stage .liveq.q-soft .dot{background:var(--warn)}
+  .stage .liveq.q-bad{color:#ffc4c4;border-color:var(--danger)} .stage .liveq.q-bad .dot{background:var(--danger)}
+  .coverage{margin-top:12px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--panel2)}
+  .coverage .chead{display:flex;align-items:center;gap:8px;font-size:14.5px;font-weight:700}
+  .coverage .chead .ic{color:var(--accent)}
+  .coverage .chead output{margin-left:auto;color:var(--accent);font-weight:800}
+  .segs{display:flex;gap:3px;margin-top:9px}
+  .segs i{flex:1;height:12px;border-radius:3px;background:#12394c;border:1px solid var(--line)}
+  .segs i.on{background:linear-gradient(180deg,var(--accent),var(--accent-deep));border-color:var(--accent)}
+  .segs i.next{border-color:var(--warn);animation:pulse 1.2s ease-in-out infinite}
+  @keyframes pulse{0%,100%{background:#12394c}50%{background:rgba(255,209,102,.45)}}
+  .coverage .cnote{color:var(--muted);font-size:13px;margin-top:7px}
+  .guardlabel{display:flex;align-items:center;gap:8px;font-size:14.5px;font-weight:700;margin:14px 0 6px}
+  .guardlabel .ic{color:var(--accent)}
+  .thumb.q-sharp{border-color:var(--good)} .thumb.q-soft{border-color:var(--warn)}
+  .thumb.q-bad{border-color:var(--danger)}
+  .thumb .qbadge{position:absolute;right:3px;bottom:3px;font-size:10px;font-weight:800;letter-spacing:.02em;
+    padding:2px 6px;border-radius:999px;background:rgba(4,18,26,.88);color:var(--muted);border:1px solid var(--line)}
+  .thumb.q-sharp .qbadge{color:#b9f4d8;border-color:var(--good)}
+  .thumb.q-soft .qbadge{color:#ffe9b0;border-color:var(--warn)}
+  .thumb.q-bad .qbadge{color:#ffc4c4;border-color:var(--danger)}
+  .thumb-empty{color:var(--muted);font-size:13.5px;border:1.5px dashed var(--line);border-radius:10px;
+    padding:16px 12px;text-align:center;width:100%}
+  .qsummary{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;
+    padding:9px 12px;font-size:13.5px;color:var(--muted);margin-top:8px;background:var(--panel2)}
+  .qsummary .ic{color:var(--accent);margin-top:1px}
+  .qsummary b{color:var(--ink)}
+  .qsummary.warn{border-color:var(--warn)} .qsummary.warn .ic{color:var(--warn)}
+  .guardmsg{font-size:13.5px;margin-top:8px;color:#ffe9b0;min-height:0}
+  .guardmsg:empty{display:none}
   @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
@@ -198,15 +237,36 @@
               <circle cx="105" cy="105" r="4" fill="rgba(255,255,255,.7)"/>
             </svg>
           </div>
+          <div class="guides" id="guides" aria-hidden="true">
+            <svg viewBox="0 0 400 300" preserveAspectRatio="none">
+              <g stroke="rgba(255,255,255,.28)" stroke-width="1">
+                <path d="M133 0v300M267 0v300M0 100h400M0 200h400"/>
+              </g>
+              <g stroke="#2dd4ee" stroke-width="3" fill="none" stroke-linecap="round">
+                <path d="M118 62h-22v22M282 62h22v22M304 216v22h-22M118 238H96v-22"/>
+              </g>
+              <g stroke="rgba(45,212,238,.85)" stroke-width="2" stroke-linecap="round">
+                <path d="M200 138v24M188 150h24"/>
+              </g>
+            </svg>
+          </div>
+          <div class="liveq hidden" id="liveQuality"><span class="dot"></span><span id="liveQualityText">Checking focus…</span></div>
           <div class="count" id="capCount">0 / 24</div>
           <div class="prompt" id="capPrompt">Start the camera, or upload photos / a video of you circling the object.</div>
           <div class="flash" id="flash"></div>
+        </div>
+
+        <div class="coverage" id="coverage">
+          <div class="chead"><span data-icon="gauge" data-size="19"></span>Circle coverage<output id="coverageOut">0%</output></div>
+          <div class="segs" id="coverageSegs" aria-hidden="true"></div>
+          <div class="cnote" id="coverageNote">No frames yet — start at the front of the object.</div>
         </div>
 
         <div class="shootrow">
           <button class="shoot" id="shootBtn" aria-label="Capture frame" disabled></button>
           <div style="flex:1;min-width:0">
             <label class="check"><input type="checkbox" id="autoCap"> Auto-capture while I walk</label>
+            <label class="check"><input type="checkbox" id="guidesToggle" checked> Alignment guides</label>
             <div class="modes" style="margin-top:6px">
               <button id="target24" class="on">24 frames</button>
               <button id="target36">36 frames</button>
@@ -223,7 +283,20 @@
         <input type="file" id="videoFile" accept="video/*" hidden>
         <button class="btn ghost big" id="demoBtn"><span data-icon="play"></span>Try the demo scan (no camera needed)</button>
 
+        <div class="guardlabel"><span data-icon="shield" data-size="19"></span>Frame quality guard</div>
+        <div class="modes" role="group" aria-label="Frame quality guard mode">
+          <button id="guardOff">Off</button>
+          <button id="guardWarn" class="on">Warn me</button>
+          <button id="guardReject">Auto-reject</button>
+        </div>
+        <p class="mode-note" id="guardNote"></p>
+        <div class="guardmsg" id="guardMsg" aria-live="polite"></div>
+
         <div class="thumbs" id="thumbs"></div>
+        <div class="qsummary hidden" id="qualitySummary"></div>
+        <div class="btnrow">
+          <button class="btn ghost hidden" id="removeBadBtn"><span data-icon="trash"></span>Remove weak frames</button>
+        </div>
         <div class="btnrow">
           <button class="btn ghost" id="clearFramesBtn"><span data-icon="trash"></span>Clear frames</button>
           <button class="btn" id="finishBtn" disabled>Finish scan<span data-icon="arrowRight"></span></button>
