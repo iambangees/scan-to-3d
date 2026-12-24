@@ -46,11 +46,59 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok("zero emoji in rendered UI", !iconCheck.emoji);
   ok("brand tile + both tabs iconed", iconCheck.brand && iconCheck.tabs === 2);
 
+  /* capture guidance: coverage meter, guides, quality guard (24 Dec) */
+  ok("coverage segments = target", await page.$$eval("#coverageSegs i", s => s.length === 24));
+  ok("coverage starts 0%", (await page.$eval("#coverageOut", el => el.textContent)) === "0%");
+  ok("alignment guides visible", await page.$eval("#guides", el => !el.classList.contains("hidden")));
+  ok("guard defaults to warn", await page.$eval("#guardWarn", el => el.classList.contains("on")));
+  ok("empty thumbs placeholder", await page.$eval("#thumbs", el => el.textContent.includes("No frames yet")));
+  const guardFlow = await page.evaluate(async () => {
+    const mk = draw => new Promise(res => {
+      const c = document.createElement("canvas"); c.width = 400; c.height = 300;
+      draw(c.getContext("2d"));
+      c.toBlob(res, "image/jpeg", 0.9);
+    });
+    const flat = () => mk(x => { x.fillStyle = "#808080"; x.fillRect(0, 0, 400, 300); });
+    const checker = () => mk(x => {
+      for (let j = 0; j < 15; j++) for (let i = 0; i < 20; i++) {
+        x.fillStyle = (i + j) % 2 ? "#e8e8e8" : "#222"; x.fillRect(i * 20, j * 20, 20, 20);
+      }
+    });
+    document.getElementById("guardReject").click();
+    const rejected = await __scan3d.addCaptureFrame(await flat(), "camera");
+    const afterReject = __scan3d.cap.frames.length;
+    const msg = document.getElementById("guardMsg").textContent;
+    const keptSharp = await __scan3d.addCaptureFrame(await checker(), "camera");
+    const keptUpload = await __scan3d.addCaptureFrame(await flat(), "upload");
+    return { rejected, afterReject, msg, keptSharp, keptUpload, n: __scan3d.cap.frames.length,
+             verdicts: __scan3d.cap.frames.map(f => f.quality && f.quality.verdict) };
+  });
+  ok("auto-reject drops blurry camera shot", guardFlow.rejected === false && guardFlow.afterReject === 0);
+  ok("reject message explains retake", /rejected/.test(guardFlow.msg) && /retake/.test(guardFlow.msg));
+  ok("sharp camera shot kept", guardFlow.keptSharp === true && guardFlow.verdicts[0] === "sharp");
+  ok("blurry upload flagged, never dropped", guardFlow.keptUpload === true && guardFlow.n === 2 && guardFlow.verdicts[1] === "blurry");
+  ok("thumb quality badges", await page.$$eval("#thumbs .qbadge", b => b.length === 2 && b[0].textContent === "Sharp" && b[1].textContent === "Blurry"));
+  ok("coverage updates", (await page.$eval("#coverageOut", el => el.textContent)) === "8%");
+  ok("quality summary names weak frame", (await page.$eval("#qualitySummary", el => el.textContent)).includes("#2"));
+  await page.click("#removeBadBtn");
+  ok("remove weak frames works", await page.evaluate(() => __scan3d.cap.frames.length === 1));
+  await page.click("#guidesToggle");
+  ok("guides toggle off", await page.$eval("#guides", el => el.classList.contains("hidden")));
+  await page.click("#guidesToggle");
+  await page.click("#clearFramesBtn");
+  await page.click("#guardWarn");
+  ok("guard reset to warn + frames cleared", await page.evaluate(() => __scan3d.cap.frames.length === 0 && __scan3d.cap.guard === "warn"));
+
   /* demo scan */
   await page.click("#demoBtn");
   await page.waitForFunction(() => window.__scan3d && __scan3d.scan.frames.length === 24, { timeout: 20000 });
   ok("demo scan 24 frames", true);
   ok("thumbs rendered", await page.$$eval("#thumbs .thumb", t => t.length === 24));
+  ok("demo frames all quality-badged", await page.$$eval("#thumbs .qbadge", b => b.length === 24));
+  ok("coverage full after demo", (await page.$eval("#coverageOut", el => el.textContent)) === "100%");
+  ok("quality summary after demo", await page.$eval("#qualitySummary", el => !el.classList.contains("hidden") && el.textContent.includes("Frame quality")));
+  const capCard = await page.$("#pane360 .card");
+  await capCard.screenshot({ path: path.join(__dirname, "test-screenshot-capture.png") });
   ok("viewer hud frame 1", (await page.$eval("#viewHud", el => el.textContent)).includes("frame 1/24"));
   await sleep(600);
   await page.screenshot({ path: path.join(__dirname, "test-screenshot-desktop.png") });

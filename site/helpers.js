@@ -41,6 +41,83 @@
     return "Almost full circle — a few more steps right";
   }
 
+  /* ---------- capture quality / coverage ----------
+     frameQuality estimates sharpness from the strongest gradients in a
+     downscaled grayscale frame (top 2% mean gradient). A sharp frame has
+     hard edges somewhere (object outline, texture, label); motion blur
+     spreads those edges and the top gradients collapse. It is an
+     estimate: a plain matte object on a plain background can read
+     "soft" even in focus, so the UI warns by default and only rejects
+     when the user opts in. gray: Float32Array [0,1], gw x gh. */
+  function frameQuality(gray, gw, gh) {
+    let sum = 0, dark = 0, bright = 0;
+    for (let k = 0; k < gray.length; k++) {
+      sum += gray[k];
+      if (gray[k] < 0.05) dark++;
+      if (gray[k] > 0.95) bright++;
+    }
+    const brightness = gray.length ? sum / gray.length : 0;
+    const grads = [];
+    for (let j = 0; j < gh - 1; j++) for (let i = 0; i < gw - 1; i++) {
+      const k = j * gw + i;
+      grads.push(Math.abs(gray[k + 1] - gray[k]) + Math.abs(gray[k + gw] - gray[k]));
+    }
+    grads.sort((a, b) => b - a);
+    const topN = Math.max(1, Math.round(grads.length * 0.02));
+    let topSum = 0;
+    for (let k = 0; k < topN; k++) topSum += grads[k];
+    const sharpness = grads.length ? topSum / topN : 0;
+    let verdict, label;
+    if (brightness < 0.10) { verdict = "dark"; label = "Too dark"; }
+    else if (brightness > 0.93) { verdict = "bright"; label = "Washed out"; }
+    else if (sharpness < 0.10) { verdict = "blurry"; label = "Blurry"; }
+    else if (sharpness < 0.22) { verdict = "soft"; label = "Soft"; }
+    else { verdict = "sharp"; label = "Sharp"; }
+    return {
+      sharpness, brightness,
+      darkRatio: gray.length ? dark / gray.length : 0,
+      brightRatio: gray.length ? bright / gray.length : 0,
+      verdict, label,
+      bad: verdict === "blurry" || verdict === "dark" || verdict === "bright",
+    };
+  }
+  /* guard modes: "off" (badges only), "warn" (badges + message),
+     "reject" (camera shots that read blurry/dark/washed-out are dropped) */
+  function qualityAction(verdict, mode) {
+    if (mode === "off" || verdict === "sharp") return "keep";
+    if (mode === "reject" && verdict !== "soft") return "reject";
+    return "warn";
+  }
+  function qualitySummary(qualities) {
+    const counts = { sharp: 0, soft: 0, blurry: 0, dark: 0, bright: 0 };
+    const badIdx = [];
+    let worst = -1, worstSharp = Infinity;
+    (qualities || []).forEach((q, i) => {
+      if (!q) return;
+      if (counts[q.verdict] != null) counts[q.verdict]++;
+      if (q.bad) badIdx.push(i);
+      if (q.sharpness < worstSharp) { worstSharp = q.sharpness; worst = i; }
+    });
+    return { counts, badIdx, worst, assessed: (qualities || []).filter(Boolean).length };
+  }
+  /* Coverage assumes even steps around the circle (the app cannot know
+     the true angle of each shot), so the UI labels it as an estimate. */
+  function coverageInfo(count, target) {
+    const t = Math.max(1, target || 24);
+    const stepDeg = 360 / t;
+    const pct = Math.min(1, count / t);
+    let state, label;
+    if (count === 0) { state = "empty"; label = "No frames yet — start at the front of the object"; }
+    else if (count < 8) { state = "low"; label = "Keep going — a scan needs at least 8 frames"; }
+    else if (count < t) { state = "usable"; label = "Usable already — keep walking for the full circle"; }
+    else { state = "full"; label = "Full circle covered — ready to finish"; }
+    return {
+      pct, stepDeg, remaining: Math.max(0, t - count),
+      nextDeg: Math.round((count % t) * stepDeg) % 360,
+      state, label,
+    };
+  }
+
   /* ---------- mesh / STL ---------- */
   /* heights: Float32Array gw*gh top Z (mm), back at z=0. Returns flat vertex list. */
   function buildTriangles(h, gw, gh, widthMM, heightMM) {
@@ -236,6 +313,7 @@
   return {
     normalizeAngle, angleToFrame, frameAngle, angleToFrameFloat,
     selectEvenFrames, capturePrompt,
+    frameQuality, qualityAction, qualitySummary, coverageInfo,
     buildTriangles, trianglesToSTLBuffer, heightsFromBrightness,
     depthToHeights, silhouetteHeights, meshTriangleCount,
     crc32, zipStore, slugify, formatBytes

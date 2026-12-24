@@ -16,11 +16,15 @@ $("tabPlate").onclick = () => setTab("plate");
 
 /* ================= capture state ================= */
 const cap = {
-  frames: [],          // [{blob, url}]
+  frames: [],          // [{blob, url, quality}]
   target: 24,
   stream: null,
   autoTimer: null,
+  guard: "warn",       // off | warn | reject (frame quality guard)
+  liveTimer: null,
 };
+function prefGet(k, dflt) { try { const v = localStorage.getItem("scan3d-" + k); return v == null ? dflt : v; } catch (e) { return dflt; } }
+function prefSet(k, v) { try { localStorage.setItem("scan3d-" + k, v); } catch (e) {} }
 const scan = {
   frames: [],          // [{blob, url}] currently in viewer
   name: "",
@@ -69,10 +73,21 @@ function refreshCaptureUI() {
   $("finishBtn").innerHTML = (n >= 8 ? "Finish scan (" + n + " frames)" : "Finish scan (need 8+)") + IC.icon("arrowRight");
   const t = $("thumbs");
   t.innerHTML = "";
+  if (!n) {
+    const e = document.createElement("div");
+    e.className = "thumb-empty";
+    e.textContent = "No frames yet — each shot lands here with a sharpness badge, so weak frames are easy to spot and retake.";
+    t.appendChild(e);
+  }
   cap.frames.forEach((f, i) => {
     const d = document.createElement("div");
-    d.className = "thumb";
-    d.innerHTML = '<img alt=""><span class="n">' + (i + 1) + '</span><button aria-label="Delete frame">' + IC.icon("x", 15) + '</button>';
+    const q = f.quality;
+    d.className = "thumb" + (q ? " q-" + (q.bad ? "bad" : q.verdict) : "");
+    d.innerHTML = '<img alt=""><span class="n">' + (i + 1) + '</span>' +
+      (q ? '<span class="qbadge">' + q.label + '</span>' : "") +
+      '<button aria-label="Delete frame ' + (i + 1) + '">' + IC.icon("x", 15) + '</button>';
+    if (q) d.title = "Frame " + (i + 1) + ": " + q.label +
+      " (sharpness " + q.sharpness.toFixed(2) + ", brightness " + Math.round(q.brightness * 100) + "%)";
     d.querySelector("img").src = f.url;
     d.querySelector("button").onclick = () => {
       URL.revokeObjectURL(cap.frames[i].url);
@@ -82,17 +97,92 @@ function refreshCaptureUI() {
     t.appendChild(d);
   });
   t.scrollLeft = t.scrollWidth;
+  refreshCoverage();
+  refreshQualitySummary();
 }
 
-async function addCaptureFrame(blob) {
-  if (!blob || cap.frames.length >= 60) return;
-  cap.frames.push({ blob, url: URL.createObjectURL(blob) });
+function refreshCoverage() {
+  const n = cap.frames.length;
+  const cov = H.coverageInfo(n, cap.target);
+  $("coverageOut").textContent = Math.round(cov.pct * 100) + "%";
+  const segs = $("coverageSegs");
+  if (segs.children.length !== cap.target) {
+    segs.innerHTML = "";
+    for (let k = 0; k < cap.target; k++) segs.appendChild(document.createElement("i"));
+  }
+  [...segs.children].forEach((s, k) => {
+    s.className = k < Math.min(n, cap.target) ? "on" : (k === n && n < cap.target ? "next" : "");
+  });
+  $("coverageNote").textContent = cov.label +
+    (cov.state === "full" ? "" : " Next shot ≈ " + cov.nextDeg + "° (" + cov.stepDeg + "° steps, assuming even steps).");
+}
+
+function refreshQualitySummary() {
+  const sum = H.qualitySummary(cap.frames.map(f => f.quality));
+  const box = $("qualitySummary"), btn = $("removeBadBtn");
+  if (!sum.assessed) { box.classList.add("hidden"); btn.classList.add("hidden"); return; }
+  const c = sum.counts;
+  const parts = [];
+  if (c.sharp) parts.push("<b>" + c.sharp + " sharp</b>");
+  if (c.soft) parts.push("<b>" + c.soft + " soft</b>");
+  if (c.blurry) parts.push("<b>" + c.blurry + " blurry</b>");
+  if (c.dark) parts.push("<b>" + c.dark + " too dark</b>");
+  if (c.bright) parts.push("<b>" + c.bright + " washed out</b>");
+  box.innerHTML = IC.icon(sum.badIdx.length ? "alert" : "checkCircle", 19) + "<span>Frame quality: " +
+    parts.join(" · ") +
+    (sum.badIdx.length
+      ? ". Weak frame" + (sum.badIdx.length > 1 ? "s" : "") + " " +
+        sum.badIdx.map(i => "#" + (i + 1)).join(", ") +
+        " — retake from that angle or remove them; a gap hurts less than a blur."
+      : ". Looking good — sharp frames make a clean spin and a better mesh.") +
+    "</span>";
+  box.classList.toggle("warn", sum.badIdx.length > 0);
+  box.classList.remove("hidden");
+  btn.classList.toggle("hidden", !sum.badIdx.length);
+  btn.innerHTML = IC.icon("trash") + "Remove " + sum.badIdx.length + " weak frame" + (sum.badIdx.length > 1 ? "s" : "");
+}
+
+/* Score a frame blob for sharpness/brightness (96x72 grayscale estimate).
+   Returns null if the blob cannot be decoded — never blocks capture. */
+async function assessFrame(blob) {
+  try {
+    const { img, url } = await blobToImage(blob);
+    const q = H.frameQuality(grayGrid(img, 96, 72), 96, 72);
+    URL.revokeObjectURL(url);
+    return q;
+  } catch (e) { return null; }
+}
+
+/* source: "camera" | "upload" | "video" | "demo". Auto-reject applies to
+   camera shots only — uploaded/video frames are flagged with a badge but
+   never silently dropped (dropping them would break the even spacing). */
+async function addCaptureFrame(blob, source) {
+  if (!blob || cap.frames.length >= 60) return false;
+  const quality = await assessFrame(blob);
+  const action = quality ? H.qualityAction(quality.verdict, cap.guard) : "keep";
+  if (action === "reject" && source === "camera") {
+    const fl = $("flash");
+    fl.style.background = "#ff7a7a"; fl.style.opacity = "0.55";
+    setTimeout(() => { fl.style.opacity = "0"; fl.style.background = "#fff"; }, 160);
+    if (navigator.vibrate) navigator.vibrate([40, 40, 40]);
+    $("guardMsg").textContent = "Shot rejected — it reads " + quality.label.toLowerCase() +
+      " (sharpness " + quality.sharpness.toFixed(2) + "). Hold steady, add light, and retake this angle.";
+    return false;
+  }
+  cap.frames.push({ blob, url: URL.createObjectURL(blob), quality });
   const fl = $("flash");
   fl.style.opacity = "0.85";
   setTimeout(() => fl.style.opacity = "0", 60);
   if (navigator.vibrate) navigator.vibrate(15);
+  if (action === "warn" && quality) {
+    $("guardMsg").textContent = "Frame " + cap.frames.length + " reads " + quality.label.toLowerCase() +
+      " — keep walking, or delete it in the strip below and retake that angle.";
+  } else if (quality && quality.verdict === "sharp") {
+    $("guardMsg").textContent = "";
+  }
   refreshCaptureUI();
   if (cap.frames.length >= cap.target && cap.autoTimer) setAuto(false);
+  return true;
 }
 
 async function startCamera() {
@@ -108,6 +198,7 @@ async function startCamera() {
     await v.play();
     $("shootBtn").disabled = false;
     $("camBtn").innerHTML = IC.icon("stop") + "Stop camera";
+    startLiveQuality();
     refreshCaptureUI();
   } catch (e) {
     $("capPrompt").textContent = "Camera blocked or unavailable — upload photos or a video instead. (" + e.name + ")";
@@ -120,13 +211,14 @@ function stopCamera() {
   $("shootBtn").disabled = true;
   $("camBtn").innerHTML = IC.icon("camera") + "Start camera";
   setAuto(false);
+  stopLiveQuality();
   refreshCaptureUI();
 }
 $("camBtn").onclick = () => cap.stream ? stopCamera() : startCamera();
 $("shootBtn").onclick = async () => {
   const v = $("cam");
   if (!cap.stream || !v.videoWidth) return;
-  await addCaptureFrame(await grabFrame(v, v.videoWidth, v.videoHeight));
+  await addCaptureFrame(await grabFrame(v, v.videoWidth, v.videoHeight), "camera");
 };
 function setAuto(on) {
   $("autoCap").checked = on;
@@ -148,8 +240,65 @@ $("target36").onclick = () => setTarget(36);
 $("clearFramesBtn").onclick = () => {
   cap.frames.forEach(f => URL.revokeObjectURL(f.url));
   cap.frames = [];
+  $("guardMsg").textContent = "";
   refreshCaptureUI();
 };
+$("removeBadBtn").onclick = () => {
+  const before = cap.frames.length;
+  cap.frames = cap.frames.filter(f => {
+    if (f.quality && f.quality.bad) { URL.revokeObjectURL(f.url); return false; }
+    return true;
+  });
+  $("guardMsg").textContent = "Removed " + (before - cap.frames.length) +
+    " weak frame(s). Reshoot those angles if you can — the circle works best with even steps.";
+  refreshCaptureUI();
+};
+
+/* frame quality guard modes + alignment guides (remembered) */
+const GUARD_NOTES = {
+  off: "Badges still mark each frame Sharp / Soft / Blurry in the strip below, but nothing is flagged or dropped. Sharpness is an estimate — a plain matte object can read soft even in focus.",
+  warn: "Every frame is scored as you shoot and weak ones are flagged in the strip, so you can retake that angle before moving on. Nothing is dropped automatically.",
+  reject: "Camera shots that read blurry, too dark or washed out are dropped on the spot — retake the same angle. Uploaded and video frames are only flagged, never dropped, so their spacing stays even.",
+};
+function setGuard(mode) {
+  cap.guard = ["off", "warn", "reject"].includes(mode) ? mode : "warn";
+  $("guardOff").classList.toggle("on", cap.guard === "off");
+  $("guardWarn").classList.toggle("on", cap.guard === "warn");
+  $("guardReject").classList.toggle("on", cap.guard === "reject");
+  $("guardNote").textContent = GUARD_NOTES[cap.guard];
+  prefSet("guard", cap.guard);
+}
+$("guardOff").onclick = () => setGuard("off");
+$("guardWarn").onclick = () => setGuard("warn");
+$("guardReject").onclick = () => setGuard("reject");
+function setGuides(on) {
+  $("guides").classList.toggle("hidden", !on);
+  $("guidesToggle").checked = on;
+  prefSet("guides", on ? "1" : "0");
+}
+$("guidesToggle").onchange = e => setGuides(e.target.checked);
+
+/* live focus pill: sample the camera feed ~1x/sec before shooting */
+function updateLiveQuality() {
+  const v = $("cam");
+  if (!cap.stream || !v.videoWidth) return;
+  const q = H.frameQuality(grayGrid(v, 96, 72), 96, 72);
+  const pill = $("liveQuality");
+  pill.className = "liveq q-" + (q.bad ? "bad" : q.verdict);
+  $("liveQualityText").textContent = q.label + " · " + q.sharpness.toFixed(2);
+  pill.title = "Live estimate — sharpness " + q.sharpness.toFixed(2) +
+    ", brightness " + Math.round(q.brightness * 100) + "%";
+}
+function startLiveQuality() {
+  stopLiveQuality();
+  $("liveQuality").classList.remove("hidden");
+  updateLiveQuality();
+  cap.liveTimer = setInterval(updateLiveQuality, 900);
+}
+function stopLiveQuality() {
+  clearInterval(cap.liveTimer); cap.liveTimer = null;
+  $("liveQuality").classList.add("hidden");
+}
 
 /* upload photos */
 $("upPhotosBtn").onclick = () => $("photoFiles").click();
@@ -157,7 +306,7 @@ $("photoFiles").onchange = async e => {
   const files = [...e.target.files].filter(f => /^image\//.test(f.type));
   for (const f of files.slice(0, 60)) {
     const { img, url } = await blobToImage(f);
-    await addCaptureFrame(await grabFrame(img, img.naturalWidth, img.naturalHeight));
+    await addCaptureFrame(await grabFrame(img, img.naturalWidth, img.naturalHeight), "upload");
     URL.revokeObjectURL(url);
   }
   e.target.value = "";
@@ -178,7 +327,7 @@ $("videoFile").onchange = async e => {
   for (let k = 0; k < cap.target; k++) {
     const t = dur * (k + 0.5) / cap.target;
     await new Promise(res => { v.onseeked = res; v.currentTime = t; });
-    await addCaptureFrame(await grabFrame(v, v.videoWidth, v.videoHeight));
+    await addCaptureFrame(await grabFrame(v, v.videoWidth, v.videoHeight), "video");
   }
   URL.revokeObjectURL(url);
   refreshCaptureUI();
@@ -241,7 +390,7 @@ async function makeDemoScan() {
     x.closePath(); x.fillStyle = "#dfe9ee"; x.fill(); x.strokeStyle = "rgba(0,0,0,.3)"; x.stroke();
     x.fillStyle = "#9fc3d1"; x.font = "600 22px system-ui"; x.textAlign = "center";
     x.fillText("DEMO CUBE · " + Math.round(k / N * 360) + "°", 400, 565);
-    await addCaptureFrame(await canvasToBlob(c));
+    await addCaptureFrame(await canvasToBlob(c), "demo");
   }
   $("scanName").value = "Demo cube";
   finishScan();
@@ -281,7 +430,7 @@ function renderViewer() {
 function finishScan() {
   if (cap.frames.length < 8) return;
   stopCamera();
-  loadIntoViewer(cap.frames.map(f => ({ blob: f.blob, url: f.url })), $("scanName").value.trim(), null);
+  loadIntoViewer(cap.frames.map(f => ({ blob: f.blob, url: f.url, quality: f.quality })), $("scanName").value.trim(), null);
   $("viewerCard").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 $("finishBtn").onclick = finishScan;
@@ -790,6 +939,8 @@ p3.addEventListener("pointerup", () => pdrag = null);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(function (r) { r.update().catch(function () {}); }).catch(() => {});
 setMeshMethod("ai");
 meshOutputs();
+setGuard(prefGet("guard", "warn"));
+setGuides(prefGet("guides", "1") !== "0");
 refreshCaptureUI();
 refreshLibrary();
 setPlateMode("litho");
@@ -798,6 +949,7 @@ makeSample();
 /* test hooks */
 window.__scan3d = {
   cap, scan, makeDemoScan, generateMeshSTL, setMeshMethod,
+  addCaptureFrame, assessFrame, setGuard, setGuides,
   setAngle: a => { scan.angle = a; renderViewer(); },
   zipBytes: async () => {
     const files = [];

@@ -81,6 +81,46 @@ ok("formatBytes MB", H.formatBytes(27258801) === "26.0 MB");
 ok("formatBytes KB", H.formatBytes(2048) === "2 KB");
 
 
+/* capture quality guard + coverage (24 Dec rotation) */
+function qGray(fn) {
+  const w = 96, h = 72, g = new Float32Array(w * h);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) g[j * w + i] = fn(i, j);
+  return H.frameQuality(g, w, h);
+}
+const qChecker = qGray((i, j) => ((i + j) % 2 ? 0.85 : 0.15));
+ok("quality checker sharp", qChecker.verdict === "sharp" && !qChecker.bad);
+const qSquare = qGray((i, j) => (i > 28 && i < 68 && j > 16 && j < 56 ? 0.2 : 0.85));
+ok("quality sharp square sharp", qSquare.verdict === "sharp");
+const qBlur = qGray((i, j) => {
+  const d = Math.max(28 - i, i - 68, 16 - j, j - 56);
+  const t = Math.min(1, Math.max(0, (d + 6) / 12));
+  return 0.2 + 0.65 * t;
+});
+ok("quality blurred square blurry", qBlur.verdict === "blurry" && qBlur.bad);
+ok("quality sharp >> blurry score", qSquare.sharpness > qBlur.sharpness * 5);
+ok("quality flat frame blurry", qGray(() => 0.5).verdict === "blurry");
+ok("quality dark frame", qGray((i, j) => ((i + j) % 2 ? 0.06 : 0.01)).verdict === "dark");
+ok("quality washed out", qGray(() => 0.97).verdict === "bright");
+ok("quality brightness mean", near(qChecker.brightness, 0.5, 0.01));
+ok("guard off keeps blurry", H.qualityAction("blurry", "off") === "keep");
+ok("guard warn flags blurry", H.qualityAction("blurry", "warn") === "warn");
+ok("guard warn flags soft", H.qualityAction("soft", "warn") === "warn");
+ok("guard reject drops blurry", H.qualityAction("blurry", "reject") === "reject");
+ok("guard reject drops dark", H.qualityAction("dark", "reject") === "reject");
+ok("guard reject keeps soft (warn only)", H.qualityAction("soft", "reject") === "warn");
+ok("guard reject keeps sharp", H.qualityAction("sharp", "reject") === "keep");
+const qSum = H.qualitySummary([qChecker, qBlur, null, qGray(() => 0.03)]);
+ok("summary counts", qSum.counts.sharp === 1 && qSum.counts.blurry === 1 && qSum.counts.dark === 1);
+ok("summary bad indices", JSON.stringify(qSum.badIdx) === "[1,3]");
+ok("summary assessed skips null", qSum.assessed === 3);
+ok("coverage empty", H.coverageInfo(0, 24).state === "empty" && H.coverageInfo(0, 24).pct === 0);
+ok("coverage low", H.coverageInfo(5, 24).state === "low");
+ok("coverage usable half", H.coverageInfo(12, 24).state === "usable" && H.coverageInfo(12, 24).pct === 0.5);
+ok("coverage next angle", H.coverageInfo(12, 24).nextDeg === 180 && H.coverageInfo(12, 24).stepDeg === 15);
+ok("coverage 36 step 10", H.coverageInfo(5, 36).stepDeg === 10 && H.coverageInfo(5, 36).nextDeg === 50);
+ok("coverage full caps pct", H.coverageInfo(30, 24).state === "full" && H.coverageInfo(30, 24).pct === 1);
+ok("coverage remaining", H.coverageInfo(20, 24).remaining === 4);
+
 /* --- icon registry (quality bar: zero emoji UI) --- */
 const IC = require("./site/icons.js");
 const fsx = require("fs");
