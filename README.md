@@ -26,6 +26,6 @@ Walk around an object with your phone camera, spin the scan in your browser, exp
 
 - `node test-unit.js` — 76 tests (angles, frame selection, capture quality/coverage, STL structure, depth/silhouette heights, ZIP/CRC32, icon registry + no-emoji scan).
 - `node test-browser.js` — 43 headless tests (capture guidance incl. auto-reject/warn/remove-weak, demo scan, spin/scrub, silhouette STL, ZIP, IndexedDB save/reload/reopen, plate tab, 360px overflow, tap targets, zero-emoji DOM scan, console errors) + screenshots.
-- AI depth path: model id/size verified against the Hugging Face API; the sandbox browser cannot reach the CDN, so first real run is on-device (error path falls back to silhouette with a clear message).
+- AI depth path: if the model can't load, the error path falls back to the silhouette dome with a clear message.
 
 Part of the [Bangees](https://github.com/iambangees) family of small tools.
