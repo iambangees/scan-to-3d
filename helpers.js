@@ -118,6 +118,71 @@
     };
   }
 
+  /* ---------- viewer depth: turntable, angle jumps, pins ----------
+     Angles assume frame 1 is the front and frames are evenly spaced
+     around the circle (true for guided capture; an estimate for
+     uploads), so the UI labels Front/Right/Back/Left as approximate. */
+  const TURNTABLE_SPEEDS = { slow: 15, steady: 36, fast: 72 };
+  function turntableDegPerSec(key) {
+    return TURNTABLE_SPEEDS[key] || TURNTABLE_SPEEDS.steady;
+  }
+  function normalizeSpinSpeed(key) {
+    return TURNTABLE_SPEEDS[key] ? key : "steady";
+  }
+  /* shortest signed delta from one angle to another, in (-180, 180] */
+  function angleDelta(from, to) {
+    let d = normalizeAngle(to) - normalizeAngle(from);
+    if (d > 180) d -= 360;
+    if (d <= -180) d += 360;
+    return d;
+  }
+  function angleLabel(deg) {
+    const a = normalizeAngle(deg);
+    const names = ["Front", "Front-right", "Right", "Back-right",
+      "Back", "Back-left", "Left", "Front-left"];
+    return names[Math.round(a / 45) % 8];
+  }
+  const ANGLE_JUMPS = [
+    { key: "front", label: "Front", deg: 0 },
+    { key: "right", label: "Right", deg: 90 },
+    { key: "back", label: "Back", deg: 180 },
+    { key: "left", label: "Left", deg: 270 },
+  ];
+  /* A pin marks an angle worth returning to (a label, a crack, a port).
+     Labels are trimmed/capped; angles normalised. Invalid -> null. */
+  function normalizePin(raw) {
+    if (!raw || !isFinite(raw.angle)) return null;
+    const label = String(raw.label || "").trim().replace(/\s+/g, " ").slice(0, 40);
+    return {
+      id: String(raw.id || ""),
+      angle: Math.round(normalizeAngle(raw.angle) * 10) / 10,
+      label: label || "Pin",
+    };
+  }
+  function sortPins(pins) {
+    return (pins || []).map(normalizePin).filter(Boolean)
+      .sort((a, b) => a.angle - b.angle);
+  }
+  /* Add a pin, replacing any existing pin within 1 degree (same spot,
+     new label) instead of stacking duplicates. Cap keeps the rail legible. */
+  function upsertPin(pins, pin, cap) {
+    const p = normalizePin(pin);
+    const list = sortPins(pins);
+    if (!p) return list;
+    const i = list.findIndex(q => Math.abs(angleDelta(q.angle, p.angle)) < 1);
+    if (i >= 0) list[i] = Object.assign({}, list[i], { label: p.label });
+    else if (list.length < (cap || 24)) list.push(p);
+    return sortPins(list);
+  }
+  function nearestPin(pins, deg, tolerance) {
+    let best = null, bestD = Infinity;
+    for (const p of sortPins(pins)) {
+      const d = Math.abs(angleDelta(p.angle, deg));
+      if (d < bestD) { bestD = d; best = p; }
+    }
+    return best && bestD <= (tolerance == null ? 7.5 : tolerance) ? best : null;
+  }
+
   /* ---------- mesh / STL ---------- */
   /* heights: Float32Array gw*gh top Z (mm), back at z=0. Returns flat vertex list. */
   function buildTriangles(h, gw, gh, widthMM, heightMM) {
@@ -314,6 +379,9 @@
     normalizeAngle, angleToFrame, frameAngle, angleToFrameFloat,
     selectEvenFrames, capturePrompt,
     frameQuality, qualityAction, qualitySummary, coverageInfo,
+    TURNTABLE_SPEEDS, turntableDegPerSec, normalizeSpinSpeed,
+    angleDelta, angleLabel, ANGLE_JUMPS,
+    normalizePin, sortPins, upsertPin, nearestPin,
     buildTriangles, trianglesToSTLBuffer, heightsFromBrightness,
     depthToHeights, silhouetteHeights, meshTriangleCount,
     crc32, zipStore, slugify, formatBytes
