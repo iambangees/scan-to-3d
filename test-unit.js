@@ -121,6 +121,33 @@ ok("coverage 36 step 10", H.coverageInfo(5, 36).stepDeg === 10 && H.coverageInfo
 ok("coverage full caps pct", H.coverageInfo(30, 24).state === "full" && H.coverageInfo(30, 24).pct === 1);
 ok("coverage remaining", H.coverageInfo(20, 24).remaining === 4);
 
+/* viewer depth: turntable, jumps, pins (27 Dec rotation) */
+ok("turntable slow 15", H.turntableDegPerSec("slow") === 15);
+ok("turntable steady 36", H.turntableDegPerSec("steady") === 36);
+ok("turntable fast 72", H.turntableDegPerSec("fast") === 72);
+ok("turntable unknown falls back steady", H.turntableDegPerSec("warp") === 36 && H.normalizeSpinSpeed("warp") === "steady");
+ok("angleDelta wrap forward", H.angleDelta(350, 10) === 20);
+ok("angleDelta wrap back", H.angleDelta(10, 350) === -20);
+ok("angleDelta half turn", H.angleDelta(0, 180) === 180);
+ok("angleLabel cardinal", H.angleLabel(0) === "Front" && H.angleLabel(90) === "Right" &&
+   H.angleLabel(180) === "Back" && H.angleLabel(270) === "Left");
+ok("angleLabel diagonal + wrap", H.angleLabel(45) === "Front-right" && H.angleLabel(359) === "Front" && H.angleLabel(-90) === "Left");
+ok("angle jumps four sides", H.ANGLE_JUMPS.length === 4 && H.ANGLE_JUMPS[2].deg === 180);
+ok("pin normalize trims/caps", H.normalizePin({ id: "a", angle: 370, label: "  charging   port  " }).angle === 10 &&
+   H.normalizePin({ id: "a", angle: 10, label: "  charging   port  " }).label === "charging port");
+ok("pin normalize rejects no angle", H.normalizePin({ label: "x" }) === null && H.normalizePin(null) === null);
+ok("pin default label", H.normalizePin({ angle: 5 }).label === "Pin");
+const pins1 = H.upsertPin([], { id: "a", angle: 90, label: "Port" });
+const pins2 = H.upsertPin(pins1, { id: "b", angle: 10, label: "Logo" });
+ok("pins sorted by angle", pins2.length === 2 && pins2[0].label === "Logo" && pins2[1].label === "Port");
+const pins3 = H.upsertPin(pins2, { id: "c", angle: 90.4, label: "USB-C port" });
+ok("pin upsert replaces same spot", pins3.length === 2 && pins3[1].label === "USB-C port" && pins3[1].id === "a");
+ok("pin cap respected", H.upsertPin(pins2, { id: "d", angle: 200, label: "Extra" }, 2).length === 2);
+ok("nearest pin within tolerance", H.nearestPin(pins2, 96, 7.5).label === "Port");
+ok("nearest pin outside tolerance null", H.nearestPin(pins2, 140, 7.5) === null);
+ok("nearest pin wraps circle", H.nearestPin([{ id: "e", angle: 358, label: "Seam" }], 2, 7.5).label === "Seam");
+ok("sortPins drops invalid", H.sortPins([{ angle: 30, label: "ok" }, { label: "bad" }, null]).length === 1);
+
 /* --- icon registry (quality bar: zero emoji UI) --- */
 const IC = require("./site/icons.js");
 const fsx = require("fs");

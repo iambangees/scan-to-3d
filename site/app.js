@@ -33,6 +33,11 @@ const scan = {
   zoom: 1,
   vel: 0,
   spinning: false,
+  spinSpeed: "steady",   // slow | steady | fast (turntable presets)
+  spinDir: 1,            // 1 | -1
+  compareAngle: null,    // frozen right-hand side, or null
+  pins: [],              // [{id, angle, label}] angle annotations
+  nearPinId: null,
   meshMethod: "ai",
 };
 
@@ -403,7 +408,10 @@ function loadIntoViewer(frames, name, id) {
   scan.name = name || "";
   scan.id = id || null;
   scan.angle = 0; scan.zoom = 1; scan.vel = 0;
+  scan.compareAngle = null; scan.nearPinId = null;
   $("scanName").value = scan.name;
+  loadPins();
+  refreshViewerTools();
   $("saveScanBtn").disabled = !frames.length;
   $("zipBtn").disabled = !frames.length;
   $("stlBtn").disabled = !frames.length;
@@ -415,7 +423,14 @@ function loadIntoViewer(frames, name, id) {
 function renderViewer() {
   const n = scan.frames.length;
   const A = $("viewA"), B = $("viewB");
-  if (!n) { A.removeAttribute("src"); B.removeAttribute("src"); $("viewHud").textContent = "No scan yet"; return; }
+  if (!n) {
+    A.removeAttribute("src"); B.removeAttribute("src");
+    $("viewHud").textContent = "No scan yet";
+    $("angleSide").textContent = "";
+    $("comparePane").classList.add("hidden");
+    $("viewer").classList.remove("comparing");
+    return;
+  }
   const f = H.angleToFrameFloat(scan.angle, n);
   const i0 = Math.floor(f) % n, i1 = (i0 + 1) % n, frac = f - Math.floor(f);
   if (A.dataset.i != i0) { A.src = scan.frames[i0].url; A.dataset.i = i0; }
@@ -426,7 +441,164 @@ function renderViewer() {
   $("viewHud").innerHTML = "<b>" + Math.round(H.normalizeAngle(scan.angle)) + "°</b> · frame " +
     (H.angleToFrame(scan.angle, n) + 1) + "/" + n + " · " + scan.zoom.toFixed(1) + "×";
   $("scrub").value = Math.round(H.normalizeAngle(scan.angle));
+  $("angleSide").textContent = H.angleLabel(scan.angle) + " · " +
+    Math.round(H.normalizeAngle(scan.angle)) + "°";
+  /* frozen compare side (right half) */
+  const pane = $("comparePane");
+  if (scan.compareAngle == null) {
+    pane.classList.add("hidden");
+    $("viewer").classList.remove("comparing");
+  } else {
+    pane.classList.remove("hidden");
+    $("viewer").classList.add("comparing");
+    const ci = H.angleToFrame(scan.compareAngle, n);
+    const cimg = $("viewCompare");
+    if (cimg.dataset.i != ci) { cimg.src = scan.frames[ci].url; cimg.dataset.i = ci; }
+    $("compareLabel").textContent = "Frozen " +
+      Math.round(H.normalizeAngle(scan.compareAngle)) + "° · frame " + (ci + 1);
+  }
+  /* highlight the pin we are passing, without rebuilding the list per frame */
+  const near = H.nearestPin(scan.pins, scan.angle, 180 / n);
+  const nearId = near ? near.id : null;
+  if (nearId !== scan.nearPinId) { scan.nearPinId = nearId; renderPins(); }
 }
+
+/* ---------- viewer depth: turntable, jumps, compare, pins ---------- */
+function refreshViewerTools() {
+  const has = scan.frames.length > 0;
+  document.querySelectorAll("[data-jump]").forEach(b => b.disabled = !has);
+  $("compareSet").disabled = !has;
+  $("compareSwap").disabled = !has || scan.compareAngle == null;
+  $("compareClear").disabled = !has || scan.compareAngle == null;
+  $("pinAdd").disabled = !has;
+  $("pinLabel").disabled = !has;
+  $("compareNote").textContent = scan.compareAngle == null
+    ? "Freeze one side on the right, then spin the live view to check the opposite side against it — handy for labels, ports and damage."
+    : "Right side frozen at " + Math.round(H.normalizeAngle(scan.compareAngle)) +
+      "° (" + H.angleLabel(scan.compareAngle) + "). Spin or jump the live view; Swap exchanges the two sides.";
+}
+function setSpinSpeed(key) {
+  scan.spinSpeed = H.normalizeSpinSpeed(key);
+  $("speedSlow").classList.toggle("on", scan.spinSpeed === "slow");
+  $("speedSteady").classList.toggle("on", scan.spinSpeed === "steady");
+  $("speedFast").classList.toggle("on", scan.spinSpeed === "fast");
+  prefSet("spinSpeed", scan.spinSpeed);
+}
+function setSpinDir(dir) {
+  scan.spinDir = dir < 0 ? -1 : 1;
+  $("spinDir").classList.toggle("on", scan.spinDir < 0);
+  $("spinDir").setAttribute("aria-pressed", scan.spinDir < 0 ? "true" : "false");
+  prefSet("spinDir", String(scan.spinDir));
+}
+function setSpinning(on) {
+  scan.spinning = !!on;
+  $("spinBtn").innerHTML = IC.icon(scan.spinning ? "pause" : "play") +
+    (scan.spinning ? "Pause" : "Auto-spin");
+}
+function jumpToAngle(deg) {
+  if (!scan.frames.length) return;
+  setSpinning(false);
+  scan.vel = 0;
+  scan.angle = H.normalizeAngle(deg);
+  renderViewer();
+}
+function setCompare(deg) {
+  scan.compareAngle = deg == null ? null : H.normalizeAngle(deg);
+  refreshViewerTools();
+  renderViewer();
+}
+$("speedSlow").onclick = () => setSpinSpeed("slow");
+$("speedSteady").onclick = () => setSpinSpeed("steady");
+$("speedFast").onclick = () => setSpinSpeed("fast");
+$("spinDir").onclick = () => setSpinDir(-scan.spinDir);
+document.querySelectorAll("[data-jump]").forEach(b =>
+  b.onclick = () => jumpToAngle(+b.dataset.jump));
+$("compareSet").onclick = () => { if (scan.frames.length) setCompare(scan.angle); };
+$("compareClear").onclick = () => setCompare(null);
+$("compareSwap").onclick = () => {
+  if (scan.compareAngle == null) return;
+  const live = scan.angle;
+  scan.angle = scan.compareAngle;
+  scan.vel = 0;
+  setCompare(live);
+};
+
+/* Pins persist on-device: by scan id once saved, else by scan name.
+   An unnamed unsaved scan keeps pins for the visit only. */
+function pinKey() {
+  if (scan.id) return "pins-id-" + scan.id;
+  const name = ($("scanName").value || scan.name || "").trim();
+  return name ? "pins-name-" + H.slugify(name) : null;
+}
+function loadPins() {
+  scan.pins = [];
+  const k = pinKey();
+  if (k) {
+    try { scan.pins = H.sortPins(JSON.parse(prefGet(k, "[]"))); } catch (e) { scan.pins = []; }
+  }
+  scan.nearPinId = null;
+  renderPins();
+}
+function savePins() {
+  const k = pinKey();
+  if (k) prefSet(k, JSON.stringify(scan.pins));
+}
+function renderPins() {
+  const rail = $("pinRail"), list = $("pinList");
+  rail.querySelectorAll("i").forEach(el => el.remove());
+  $("pinRailNote").classList.toggle("hidden", scan.pins.length > 0);
+  list.innerHTML = "";
+  scan.pins.forEach(p => {
+    const tick = document.createElement("i");
+    tick.style.left = (p.angle / 360 * 100) + "%";
+    if (p.id === scan.nearPinId) tick.className = "near";
+    rail.appendChild(tick);
+    const chip = document.createElement("span");
+    chip.className = "pinchip" + (p.id === scan.nearPinId ? " near" : "");
+    const go = document.createElement("button");
+    go.className = "go";
+    go.title = "Jump to " + Math.round(p.angle) + "°";
+    go.innerHTML = IC.icon("pin", 15);
+    const txt = document.createElement("span");
+    txt.textContent = p.label;
+    const deg = document.createElement("span");
+    deg.className = "deg";
+    deg.textContent = Math.round(p.angle) + "°";
+    go.append(txt, deg);
+    go.onclick = () => jumpToAngle(p.angle);
+    const del = document.createElement("button");
+    del.className = "del";
+    del.setAttribute("aria-label", "Delete pin " + p.label);
+    del.innerHTML = IC.icon("x", 15);
+    del.onclick = () => {
+      scan.pins = scan.pins.filter(q => q.id !== p.id);
+      savePins(); renderPins(); renderViewer();
+    };
+    chip.append(go, del);
+    list.appendChild(chip);
+  });
+}
+function addPin(label) {
+  if (!scan.frames.length) return null;
+  const before = scan.pins.length;
+  scan.pins = H.upsertPin(scan.pins, {
+    id: "p" + Date.now().toString(36) + Math.floor(Math.random() * 1e4),
+    angle: scan.angle,
+    label: (label || "").trim() || ("Pin " + (before + 1)),
+  });
+  savePins();
+  scan.nearPinId = null;
+  renderViewer();
+  renderPins();
+  return scan.pins.length;
+}
+$("pinAdd").onclick = () => {
+  addPin($("pinLabel").value);
+  $("pinLabel").value = "";
+};
+$("pinLabel").addEventListener("keydown", e => {
+  if (e.key === "Enter") $("pinAdd").click();
+});
 function finishScan() {
   if (cap.frames.length < 8) return;
   stopCamera();
@@ -481,7 +653,10 @@ $("finishBtn").onclick = finishScan;
   (function loop(now) {
     const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
     if (scan.frames.length && pointers.size === 0) {
-      if (scan.spinning) { scan.angle += 36 * dt; renderViewer(); }
+      if (scan.spinning) {
+        scan.angle += H.turntableDegPerSec(scan.spinSpeed) * scan.spinDir * dt;
+        renderViewer();
+      }
       else if (Math.abs(scan.vel) > 2) {
         scan.angle += scan.vel * dt;
         scan.vel *= Math.pow(0.12, dt); // friction
@@ -492,10 +667,7 @@ $("finishBtn").onclick = finishScan;
   })(prev);
 })();
 $("scrub").addEventListener("input", e => { scan.angle = +e.target.value; scan.vel = 0; renderViewer(); });
-$("spinBtn").onclick = () => {
-  scan.spinning = !scan.spinning;
-  $("spinBtn").innerHTML = IC.icon(scan.spinning ? "pause" : "play") + "Auto-spin";
-};
+$("spinBtn").onclick = () => setSpinning(!scan.spinning);
 $("fullBtn").onclick = () => {
   const el = $("viewer");
   if (document.fullscreenElement) document.exitFullscreen();
@@ -582,6 +754,7 @@ $("saveScanBtn").onclick = async () => {
   try {
     await DB.put(rec);
     scan.id = rec.id; scan.name = name;
+    savePins(); /* pins now follow the saved scan id */
     $("saveScanBtn").innerHTML = IC.icon("checkCircle") + "Saved";
     setTimeout(() => $("saveScanBtn").innerHTML = IC.icon("save") + "Save to library", 1600);
     refreshLibrary();
@@ -941,6 +1114,10 @@ setMeshMethod("ai");
 meshOutputs();
 setGuard(prefGet("guard", "warn"));
 setGuides(prefGet("guides", "1") !== "0");
+setSpinSpeed(prefGet("spinSpeed", "steady"));
+setSpinDir(prefGet("spinDir", "1") === "-1" ? -1 : 1);
+refreshViewerTools();
+renderPins();
 refreshCaptureUI();
 refreshLibrary();
 setPlateMode("litho");
@@ -950,6 +1127,7 @@ makeSample();
 window.__scan3d = {
   cap, scan, makeDemoScan, generateMeshSTL, setMeshMethod,
   addCaptureFrame, assessFrame, setGuard, setGuides,
+  setSpinSpeed, setSpinDir, setSpinning, jumpToAngle, setCompare, addPin,
   setAngle: a => { scan.angle = a; renderViewer(); },
   zipBytes: async () => {
     const files = [];

@@ -52,6 +52,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok("alignment guides visible", await page.$eval("#guides", el => !el.classList.contains("hidden")));
   ok("guard defaults to warn", await page.$eval("#guardWarn", el => el.classList.contains("on")));
   ok("empty thumbs placeholder", await page.$eval("#thumbs", el => el.textContent.includes("No frames yet")));
+  ok("viewer tools disabled with no scan", await page.evaluate(() =>
+    document.getElementById("compareSet").disabled &&
+    document.getElementById("pinAdd").disabled &&
+    document.querySelector("[data-jump='90']").disabled));
+  ok("turntable defaults steady", await page.$eval("#speedSteady", el => el.classList.contains("on")));
   const guardFlow = await page.evaluate(async () => {
     const mk = draw => new Promise(res => {
       const c = document.createElement("canvas"); c.width = 400; c.height = 300;
@@ -117,10 +122,68 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await page.evaluate(() => { const s = document.getElementById("scrub"); s.value = 180; s.dispatchEvent(new Event("input")); });
   ok("scrubber to 180", (await page.$eval("#viewHud", el => el.textContent)).includes("180°"));
   await page.evaluate(() => __scan3d.setAngle(0));
+
+  /* viewer depth: turntable speeds/direction, jumps, compare, pins (27 Dec) */
+  await page.click("#speedFast");
+  ok("fast speed preset on", await page.$eval("#speedFast", el => el.classList.contains("on")));
+  await page.click("#spinBtn");
+  await sleep(600);
+  const fastAngle = await page.evaluate(() => __scan3d.scan.angle);
+  ok("fast turntable spins ~72deg/s", fastAngle > 20 && fastAngle < 70);
+  await page.click("#spinBtn"); /* pause */
+  await page.click("#spinDir");
+  ok("reverse toggle pressed", await page.$eval("#spinDir", el => el.getAttribute("aria-pressed") === "true"));
+  await page.click("#spinBtn");
+  await sleep(500);
+  const revAngle = await page.evaluate(() => __scan3d.scan.angle);
+  ok("reverse turntable goes back", revAngle < fastAngle - 15);
+  await page.click("#spinBtn");
+  await page.click("#spinDir");
+  await page.click("#speedSteady");
+  ok("speed/dir prefs remembered", await page.evaluate(() =>
+    localStorage.getItem("scan3d-spinSpeed") === "steady" &&
+    localStorage.getItem("scan3d-spinDir") === "1"));
+  await page.click("[data-jump='180']");
+  ok("jump to back", (await page.$eval("#viewHud", el => el.textContent)).includes("180°") &&
+     (await page.$eval("#angleSide", el => el.textContent)).includes("Back"));
+  await page.click("#compareSet");
+  ok("compare frozen at back", await page.$eval("#comparePane", el =>
+    !el.classList.contains("hidden") && document.getElementById("compareLabel").textContent.includes("Frozen 180")));
+  await page.click("[data-jump='0']");
+  ok("live front vs frozen back", (await page.$eval("#viewHud", el => el.textContent)).includes("0°") &&
+     await page.$eval("#comparePane", el => !el.classList.contains("hidden")));
+  await page.click("#compareSwap");
+  ok("compare swap exchanges sides", await page.evaluate(() =>
+    Math.round(__scan3d.scan.angle) === 180 && Math.round(__scan3d.scan.compareAngle) === 0));
+  await page.click("#compareClear");
+  ok("compare closes", await page.$eval("#comparePane", el => el.classList.contains("hidden")));
+  /* pins */
+  await page.click("[data-jump='90']");
+  await page.type("#pinLabel", "Charging port");
+  await page.click("#pinAdd");
+  await page.click("[data-jump='270']");
+  await page.type("#pinLabel", "Seam");
+  await page.click("#pinAdd");
+  ok("two pins listed + rail ticks", await page.evaluate(() =>
+    document.querySelectorAll("#pinList .pinchip").length === 2 &&
+    document.querySelectorAll("#pinRail i").length === 2));
+  ok("pins persisted by scan name", await page.evaluate(() =>
+    (localStorage.getItem("scan3d-pins-name-demo-cube") || "").includes("Charging port")));
+  await page.click("[data-jump='180']");
+  await page.click("#compareSet");
+  await page.click("[data-jump='0']");
   await sleep(400);
   await page.$eval("#viewerCard", el => el.scrollIntoView());
   await sleep(300);
   await page.screenshot({ path: path.join(__dirname, "test-screenshot-viewer.png") });
+  await page.evaluate(() => document.querySelectorAll("#pinList .pinchip .go")[0].click());
+  ok("pin chip jumps to its angle + highlights", await page.evaluate(() =>
+    Math.round(__scan3d.scan.angle) === 90 &&
+    document.querySelector("#pinList .pinchip").classList.contains("near")));
+  await page.evaluate(() => document.querySelectorAll("#pinList .pinchip .del")[1].click());
+  ok("pin delete works", await page.evaluate(() => __scan3d.scan.pins.length === 1));
+  await page.click("#compareClear");
+  await page.evaluate(() => __scan3d.setAngle(0));
 
   /* silhouette STL */
   const sil = await page.evaluate(async () => {
@@ -149,6 +212,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await page.click("#lib .scan .open");
   await page.waitForFunction(() => __scan3d.scan.frames.length === 24, { timeout: 10000 });
   ok("reopen saved scan", true);
+  ok("pin survives save + reload + reopen", await page.evaluate(() =>
+    __scan3d.scan.pins.length === 1 && __scan3d.scan.pins[0].label === "Charging port" &&
+    document.querySelectorAll("#pinList .pinchip").length === 1));
 
   /* photo plate tab still works */
   await page.click("#tabPlate");
