@@ -185,7 +185,39 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await page.click("#compareClear");
   await page.evaluate(() => __scan3d.setAngle(0));
 
-  /* silhouette STL */
+  /* export depth: presets, estimate, bed fit, handoff (30 Dec) */
+  ok("handoff card with meshroom+colmap links", await page.evaluate(() => {
+    const h = document.getElementById("meshroomHandoff");
+    return h && h.textContent.includes("photos, not a mesh") &&
+      [...h.querySelectorAll("a")].some(a => a.href.includes("alicevision.org")) &&
+      [...h.querySelectorAll("a")].some(a => a.href.includes("colmap.github.io"));
+  }));
+  ok("estimate shows size+tris+pla bound", await page.evaluate(() => {
+    const t = document.getElementById("printEstimate").textContent;
+    return /80 × 60 × 32 mm/.test(t) && t.includes("Triangles") && t.includes("upper bound") && t.includes("Flat back");
+  }));
+  await page.evaluate(() => [...document.querySelectorAll("#sizePresets button")].find(b => b.textContent.includes("Shelf")).click());
+  ok("size preset sets sliders+estimate", await page.evaluate(() =>
+    document.getElementById("rMeshW").value === "120" &&
+    document.getElementById("printEstimate").textContent.includes("120 × 90")));
+  await page.click("#detail-draft");
+  const draftEst = await page.evaluate(() => __scan3d.currentEstimate());
+  ok("draft detail shrinks estimate", draftEst.gw === 96 && draftEst.triangles < 40000);
+  ok("detail pref remembered", await page.evaluate(() => localStorage.getItem("scan3d-meshDetail") === "draft"));
+  await page.evaluate(() => { const s = document.getElementById("rMeshW"); s.value = 200; s.dispatchEvent(new Event("input")); });
+  await page.click("#bed-180");
+  ok("too-big bed warning", await page.evaluate(() =>
+    document.getElementById("bedFitText").textContent.includes("Too big") &&
+    document.getElementById("bedFit").classList.contains("bad")));
+  await page.click("#bed-300");
+  ok("fits bigger bed", await page.evaluate(() =>
+    document.getElementById("bedFitText").textContent.includes("Fits")));
+  await page.evaluate(() => [...document.querySelectorAll("#sizePresets button")].find(b => b.textContent.includes("Desk")).click());
+  await page.$eval("#printEstimate", el => el.scrollIntoView());
+  await sleep(300);
+  await page.screenshot({ path: path.join(__dirname, "test-screenshot-export.png") });
+
+  /* silhouette STL (at draft detail: grid must follow the preset) */
   const sil = await page.evaluate(async () => {
     __scan3d.setMeshMethod("sil");
     const r = await __scan3d.generateMeshSTL();
@@ -193,6 +225,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     return { bytes: r.buf.byteLength, tris: r.triangles, count: dv.getUint32(80, true), note: r.note };
   });
   ok("silhouette STL triangles", sil.tris > 10000 && sil.count === sil.tris);
+  ok("silhouette STL uses draft grid", sil.tris === draftEst.triangles);
   ok("silhouette STL size matches", sil.bytes === 84 + sil.tris * 50);
   ok("silhouette note honest", /silhouette dome/.test(sil.note));
 
@@ -218,7 +251,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   /* photo plate tab still works */
   await page.click("#tabPlate");
-  await sleep(800);
+  await page.waitForFunction(() => document.getElementById("stats").textContent.includes("triangles"), { timeout: 15000 }).catch(() => {});
   ok("plate preview drawn", await page.$eval("#stats", el => el.textContent.includes("triangles")));
   await page.click("#modeRelief");
   ok("relief mode", await page.$eval("#modeRelief", el => el.classList.contains("on")));

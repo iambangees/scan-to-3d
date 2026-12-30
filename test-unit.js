@@ -148,6 +148,32 @@ ok("nearest pin outside tolerance null", H.nearestPin(pins2, 140, 7.5) === null)
 ok("nearest pin wraps circle", H.nearestPin([{ id: "e", angle: 358, label: "Seam" }], 2, 7.5).label === "Seam");
 ok("sortPins drops invalid", H.sortPins([{ angle: 30, label: "ok" }, { label: "bad" }, null]).length === 1);
 
+/* --- export depth: presets + print estimate + handoff (30 Dec) --- */
+ok("detail presets 4, grids grow", H.MESH_DETAIL_PRESETS.length === 4 &&
+  H.MESH_DETAIL_PRESETS.every((p, i, a) => i === 0 || p.grid > a[i - 1].grid));
+ok("detail default balanced 160", H.meshDetailPreset("nope").grid === 160 && H.normalizeMeshDetail("ultra") === "ultra");
+ok("size presets 4", H.PRINT_SIZE_PRESETS.length === 4 && H.PRINT_SIZE_PRESETS[1].widthMM === 80);
+ok("bed normalize", H.normalizeBed(256) === 256 && H.normalizeBed(999) === 220 && H.normalizeBed("x") === 220);
+const est = H.printEstimate({ widthMM: 80, depthMM: 30, aspect: 0.75, detail: "balanced", bedMM: 220 });
+ok("estimate grid from detail+aspect", est.gw === 160 && est.gh === 120);
+ok("estimate height from aspect", near(est.heightMM, 60, 0.01));
+ok("estimate triangles = mesh formula", est.triangles === H.meshTriangleCount(160, 120));
+ok("estimate stl bytes", est.stlBytes === 84 + est.triangles * 50);
+ok("estimate solid volume + PLA upper bound", near(est.solidVolumeCm3, 80 * 60 * 32 / 1000, 0.01) &&
+  near(est.plaGramsSolid, est.solidVolumeCm3 * 1.24, 0.01));
+ok("estimate fits 220 bed", est.fitsBed && !est.tightFit);
+const estBig = H.printEstimate({ widthMM: 200, depthMM: 60, aspect: 1.4, detail: "ultra", bedMM: 180 });
+ok("estimate too big for 180 bed", !estBig.fitsBed);
+ok("estimate tight fit flagged", H.printEstimate({ widthMM: 218, depthMM: 30, aspect: 0.5, bedMM: 220 }).tightFit === true);
+ok("ultra triangles > draft", H.printEstimate({ detail: "ultra" }).triangles >
+  H.printEstimate({ detail: "draft" }).triangles * 4);
+ok("estimate clamps junk", H.printEstimate({ widthMM: -5, aspect: 99 }).widthMM === 10);
+const rm = H.meshroomReadme(24);
+ok("readme states photos not mesh", /photos, not a mesh/.test(rm));
+ok("readme frame count + spacing", /24 photos/.test(rm) && /15 degrees/.test(rm));
+ok("readme meshroom + colmap + blender steps", /alicevision\.org/.test(rm) && /colmap\.github\.io/.test(rm) && /Blender/.test(rm));
+ok("readme failure fixes", /36 frames/.test(rm) && /Glass, mirrors/.test(rm));
+
 /* --- icon registry (quality bar: zero emoji UI) --- */
 const IC = require("./site/icons.js");
 const fsx = require("fs");
