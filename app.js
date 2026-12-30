@@ -39,6 +39,9 @@ const scan = {
   pins: [],              // [{id, angle, label}] angle annotations
   nearPinId: null,
   meshMethod: "ai",
+  meshDetail: "balanced", // draft | balanced | fine | ultra (export presets)
+  bedMM: 220,             // square printer bed for the fit check
+  frameAspect: 0.75,      // height/width of current frames (4:3 capture)
 };
 
 function blobToImage(blob) {
@@ -419,6 +422,12 @@ function loadIntoViewer(frames, name, id) {
     ? "Drag to spin · pinch or scroll to zoom · " + frames.length + " frames"
     : "Capture or open a scan, then drag to spin";
   renderViewer();
+  if (frames.length) blobToImage(frames[0].blob).then(({ img, url }) => {
+    if (img.naturalWidth) scan.frameAspect = img.naturalHeight / img.naturalWidth;
+    URL.revokeObjectURL(url);
+    updatePrintEstimate();
+  }).catch(() => updatePrintEstimate());
+  else updatePrintEstimate();
 }
 function renderViewer() {
   const n = scan.frames.length;
@@ -772,17 +781,7 @@ $("zipBtn").onclick = async () => {
     const buf = new Uint8Array(await scan.frames[i].blob.arrayBuffer());
     files.push({ name: name + "/frame-" + String(i + 1).padStart(3, "0") + ".jpg", data: buf });
   }
-  const readme =
-    "Scan to 3D — frame pack\n" +
-    "========================\n\n" +
-    scan.frames.length + " photos taken walking around the object (roughly " +
-    Math.round(360 / scan.frames.length) + " degrees apart).\n\n" +
-    "Make a true full 3D mesh free on a PC:\n" +
-    "1. Install Meshroom (free, alicevision.org) — or COLMAP (colmap.github.io).\n" +
-    "2. Drag these frame-*.jpg photos into Meshroom and press Start.\n" +
-    "3. It reconstructs a textured mesh you can clean up in Blender and 3D-print.\n\n" +
-    "Tips: if reconstruction fails, the photos may need more overlap/texture —\n" +
-    "rescan slower with 36 frames, matte object, plain background, even light.\n";
+  const readme = H.meshroomReadme(scan.frames.length);
   files.push({ name: name + "/README.txt", data: new TextEncoder().encode(readme) });
   const zip = H.zipStore(files);
   download(new Blob([zip], { type: "application/zip" }), name + "-frames.zip");
@@ -813,8 +812,86 @@ function meshOutputs() {
   $("oMeshW").textContent = $("rMeshW").value + " mm";
   $("oMeshD").textContent = $("rMeshD").value + " mm";
 }
-$("rMeshW").addEventListener("input", meshOutputs);
-$("rMeshD").addEventListener("input", meshOutputs);
+$("rMeshW").addEventListener("input", () => { meshOutputs(); updatePrintEstimate(); });
+$("rMeshD").addEventListener("input", () => { meshOutputs(); updatePrintEstimate(); });
+
+/* ---- export depth: size/detail/bed presets + live print estimate ---- */
+function chipBtn(label, sub2, on, fn) {
+  const b = document.createElement("button");
+  b.innerHTML = label + (sub2 ? ' <span class="deg">' + sub2 + "</span>" : "");
+  b.classList.toggle("on", !!on);
+  b.setAttribute("aria-pressed", on ? "true" : "false");
+  b.onclick = fn;
+  return b;
+}
+function renderExportPresets() {
+  const w = +$("rMeshW").value, d = +$("rMeshD").value;
+  const sp = $("sizePresets"); sp.innerHTML = "";
+  H.PRINT_SIZE_PRESETS.forEach(p => sp.appendChild(chipBtn(p.label, p.widthMM + " mm",
+    w === p.widthMM && d === p.depthMM, () => {
+      $("rMeshW").value = p.widthMM; $("rMeshD").value = p.depthMM;
+      meshOutputs(); updatePrintEstimate();
+    })));
+  const dp = $("detailPresets"); dp.innerHTML = "";
+  H.MESH_DETAIL_PRESETS.forEach(p => {
+    const b = chipBtn(p.label, p.grid + " grid", scan.meshDetail === p.id, () => setMeshDetail(p.id));
+    b.id = "detail-" + p.id;
+    dp.appendChild(b);
+  });
+  $("detailNote").textContent = H.meshDetailPreset(scan.meshDetail).blurb +
+    ". Detail samples the relief on a finer grid — it cannot invent detail the depth estimate missed.";
+  const bp = $("bedPresets"); bp.innerHTML = "";
+  H.BED_PRESETS.forEach(mm => {
+    const b = chipBtn(mm + " × " + mm, "mm", scan.bedMM === mm, () => setBed(mm));
+    b.id = "bed-" + mm;
+    bp.appendChild(b);
+  });
+}
+function setMeshDetail(id) {
+  scan.meshDetail = H.normalizeMeshDetail(id);
+  prefSet("meshDetail", scan.meshDetail);
+  updatePrintEstimate();
+}
+function setBed(mm) {
+  scan.bedMM = H.normalizeBed(mm);
+  prefSet("bedMM", String(scan.bedMM));
+  updatePrintEstimate();
+}
+function currentEstimate() {
+  return H.printEstimate({ widthMM: +$("rMeshW").value, depthMM: +$("rMeshD").value,
+    aspect: scan.frameAspect, detail: scan.meshDetail, bedMM: scan.bedMM });
+}
+function updatePrintEstimate() {
+  renderExportPresets();
+  const e = currentEstimate();
+  prefSet("meshW", String(e.widthMM)); prefSet("meshD", String(e.depthMM));
+  $("estSize").textContent = Math.round(e.widthMM) + " × " + Math.round(e.heightMM) +
+    " × " + Math.round(e.totalDepthMM) + " mm";
+  $("estSizeSub").textContent = "Width × height × total depth (incl. 2 mm base), from your frame's shape";
+  $("estTris").textContent = e.triangles.toLocaleString() + " · " + H.formatBytes(e.stlBytes);
+  $("estTrisSub").textContent = e.gw + " × " + e.gh + " grid at " +
+    H.meshDetailPreset(e.detail).label + " detail";
+  $("estPla").textContent = "≤ " + Math.round(e.plaGramsSolid) + " g";
+  const fit = $("bedFit");
+  fit.className = "bedfit" + (e.fitsBed ? (e.tightFit ? " warn" : "") : " bad");
+  fit.querySelector("[data-icon], .ic")?.remove();
+  fit.insertAdjacentHTML("afterbegin", IC.icon(e.fitsBed ? (e.tightFit ? "alert" : "checkCircle") : "alert", 18));
+  $("bedFitText").innerHTML = e.fitsBed
+    ? (e.tightFit
+      ? "<b>Tight fit</b> on a " + e.bedMM + " × " + e.bedMM + " mm bed — check your slicer's usable area and brim."
+      : "<b>Fits</b> a " + e.bedMM + " × " + e.bedMM + " mm bed with room to spare.")
+    : "<b>Too big</b> for a " + e.bedMM + " × " + e.bedMM + " mm bed at this size — shrink the print width or pick a bigger bed. Your slicer can also scale it down.";
+  return e;
+}
+function initExportPrefs() {
+  scan.meshDetail = H.normalizeMeshDetail(prefGet("meshDetail", "balanced"));
+  scan.bedMM = H.normalizeBed(prefGet("bedMM", "220"));
+  const w = +prefGet("meshW", "80"), d = +prefGet("meshD", "30");
+  if (w >= 30 && w <= 200) $("rMeshW").value = w;
+  if (d >= 5 && d <= 80) $("rMeshD").value = d;
+  meshOutputs();
+  updatePrintEstimate();
+}
 
 /* current viewer frame as an Image */
 async function currentFrameImage() {
@@ -896,7 +973,8 @@ async function generateMeshSTL() {
   if (!scan.frames.length) throw new Error("no scan");
   const img = await currentFrameImage();
   const widthMM = +$("rMeshW").value, depthMM = +$("rMeshD").value, baseMM = 2;
-  const gw = 160, gh = Math.max(2, Math.round(gw * img.naturalHeight / img.naturalWidth));
+  const gw = H.meshDetailPreset(scan.meshDetail).grid;
+  const gh = Math.max(2, Math.round(gw * img.naturalHeight / img.naturalWidth));
   const heightMM = widthMM * gh / gw;
   let heights, note;
   if (scan.meshMethod === "ai") {
@@ -916,7 +994,7 @@ async function generateMeshSTL() {
   }
   const tris = H.buildTriangles(heights, gw, gh, widthMM, heightMM);
   const buf = H.trianglesToSTLBuffer(tris);
-  return { buf, triangles: tris.length / 3, widthMM, heightMM, depthMM, note };
+  return { buf, triangles: tris.length / 3, widthMM, heightMM, depthMM, gw, gh, detail: scan.meshDetail, note };
 }
 $("stlBtn").onclick = async () => {
   const btn = $("stlBtn");
@@ -1118,6 +1196,7 @@ setSpinSpeed(prefGet("spinSpeed", "steady"));
 setSpinDir(prefGet("spinDir", "1") === "-1" ? -1 : 1);
 refreshViewerTools();
 renderPins();
+initExportPrefs();
 refreshCaptureUI();
 refreshLibrary();
 setPlateMode("litho");
@@ -1125,7 +1204,7 @@ makeSample();
 
 /* test hooks */
 window.__scan3d = {
-  cap, scan, makeDemoScan, generateMeshSTL, setMeshMethod,
+  cap, scan, makeDemoScan, generateMeshSTL, setMeshMethod, setMeshDetail, setBed, currentEstimate,
   addCaptureFrame, assessFrame, setGuard, setGuides,
   setSpinSpeed, setSpinDir, setSpinning, jumpToAngle, setCompare, addPin,
   setAngle: a => { scan.angle = a; renderViewer(); },

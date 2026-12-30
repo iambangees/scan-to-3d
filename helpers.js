@@ -303,6 +303,88 @@
     return 4 * (gw - 1) * (gh - 1) + 4 * (gw - 1) + 4 * (gh - 1);
   }
 
+  /* ---------- export depth: detail/size presets + print estimate ---------- */
+  /* Mesh detail = sampling grid across the frame. Bigger grid captures finer
+     relief but the STL grows with the square of the grid (50 bytes/triangle),
+     so each preset states its grid plainly. */
+  const MESH_DETAIL_PRESETS = [
+    { id: "draft", label: "Draft", grid: 96, blurb: "Fast, small file — chunky shapes and test prints" },
+    { id: "balanced", label: "Balanced", grid: 160, blurb: "The everyday setting" },
+    { id: "fine", label: "Fine", grid: 224, blurb: "More relief detail, bigger file" },
+    { id: "ultra", label: "Ultra", grid: 288, blurb: "Most detail this relief can hold — large file, slower on phones" }
+  ];
+  function normalizeMeshDetail(id) {
+    return MESH_DETAIL_PRESETS.some(p => p.id === id) ? id : "balanced";
+  }
+  function meshDetailPreset(id) {
+    return MESH_DETAIL_PRESETS.find(p => p.id === normalizeMeshDetail(id));
+  }
+  const PRINT_SIZE_PRESETS = [
+    { id: "pocket", label: "Pocket", widthMM: 50, depthMM: 18 },
+    { id: "desk", label: "Desk", widthMM: 80, depthMM: 30 },
+    { id: "shelf", label: "Shelf", widthMM: 120, depthMM: 42 },
+    { id: "large", label: "Large", widthMM: 180, depthMM: 60 }
+  ];
+  const BED_PRESETS = [180, 220, 256, 300];
+  function normalizeBed(mm) {
+    const n = Math.round(Number(mm));
+    return BED_PRESETS.includes(n) ? n : 220;
+  }
+  /* Live print estimate from the chosen settings. aspect = frame height/width.
+     Material is an honest UPPER bound: the solid box the relief fits inside,
+     in PLA at 1.24 g/cm3. A real slicer with infill uses less, and the relief
+     itself is shallower than the box over most of its area — never present
+     this as the filament you will use. */
+  function printEstimate(opts) {
+    const o = opts || {};
+    const widthMM = Math.min(400, Math.max(10, Number(o.widthMM) || 80));
+    const depthMM = Math.min(200, Math.max(1, Number(o.depthMM) || 30));
+    const baseMM = o.baseMM == null ? 2 : Math.max(0, Number(o.baseMM) || 0);
+    const aspect = Math.min(3, Math.max(0.2, Number(o.aspect) || 0.75));
+    const detail = meshDetailPreset(o.detail);
+    const gw = detail.grid;
+    const gh = Math.max(2, Math.round(gw * aspect));
+    const heightMM = widthMM * gh / gw;
+    const triangles = meshTriangleCount(gw, gh);
+    const stlBytes = 84 + triangles * 50;
+    const solidVolumeCm3 = widthMM * heightMM * (depthMM + baseMM) / 1000;
+    const plaGramsSolid = solidVolumeCm3 * 1.24;
+    const bedMM = normalizeBed(o.bedMM);
+    const fitsBed = widthMM <= bedMM && heightMM <= bedMM;
+    const tightFit = fitsBed && (bedMM - Math.max(widthMM, heightMM) < 6);
+    return { widthMM, heightMM, depthMM, baseMM, totalDepthMM: depthMM + baseMM,
+      aspect, detail: detail.id, gw, gh, triangles, stlBytes,
+      solidVolumeCm3, plaGramsSolid, bedMM, fitsBed, tightFit };
+  }
+  /* Frame-pack handoff text (goes in the ZIP as README.txt). The pack is
+     photos, not a mesh — say so, and give the real next steps + fixes. */
+  function meshroomReadme(frameCount) {
+    const n = Math.max(0, Math.round(Number(frameCount) || 0));
+    const step = n > 0 ? Math.round(360 / n) : 0;
+    return "Scan to 3D - frame pack\n" +
+      "========================\n\n" +
+      n + " photos taken walking around the object" +
+      (step ? " (roughly " + step + " degrees apart)" : "") + ".\n" +
+      "This pack is photos, not a mesh yet. Reconstruction happens free on a PC:\n\n" +
+      "Meshroom (easiest)\n" +
+      "1. Install Meshroom free from alicevision.org (Windows/Linux; needs a\n" +
+      "   reasonably modern PC, an NVIDIA GPU helps a lot).\n" +
+      "2. Unzip this pack, drag all frame-*.jpg photos into Meshroom's Images panel.\n" +
+      "3. Press Start and wait - a full circle of photos can take 10-60 minutes.\n" +
+      "4. The result is a textured mesh (.obj) in the output folder. Clean it in\n" +
+      "   free Blender (remove stray background, fill the bottom), then export\n" +
+      "   STL for your slicer.\n\n" +
+      "COLMAP (alternative, also free)\n" +
+      "- colmap.github.io - more manual, works without an NVIDIA GPU (slower).\n\n" +
+      "If reconstruction fails or comes out holey:\n" +
+      "- Photos need overlap and texture: rescan slower with 36 frames, keep the\n" +
+      "  object filling the frame, matte surface, plain background, even light.\n" +
+      "- Glass, mirrors, plain white-on-white and moving subjects defeat it.\n" +
+      "- Keep the object still and move yourself around it, same height.\n\n" +
+      "No PC handy? The STL button in Scan to 3D prints a depth relief of one\n" +
+      "frame straight from your phone - flat back, front only, but instant.\n";
+  }
+
   /* ---------- ZIP (store-only, no compression) ---------- */
   const CRC_TABLE = (() => {
     const t = new Uint32Array(256);
@@ -384,6 +466,8 @@
     normalizePin, sortPins, upsertPin, nearestPin,
     buildTriangles, trianglesToSTLBuffer, heightsFromBrightness,
     depthToHeights, silhouetteHeights, meshTriangleCount,
+    MESH_DETAIL_PRESETS, normalizeMeshDetail, meshDetailPreset,
+    PRINT_SIZE_PRESETS, BED_PRESETS, normalizeBed, printEstimate, meshroomReadme,
     crc32, zipStore, slugify, formatBytes
   };
 });
